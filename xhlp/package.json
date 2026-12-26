@@ -1,0 +1,73 @@
+{
+  "name": "xhlp",
+  "version": "1.0.0",
+  "description": "Zero-dependency, storage-agnostic Android XML-to-HTML layout preview engine for browsers, Android WebView, editors, and Node.js.",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "keywords": [
+    "android",
+    "xml",
+    "html",
+    "preview",
+    "layout",
+    "constraintlayout",
+    "webview",
+    "acode",
+    "xhlp"
+  ],
+  "main": "./dist/xhlp.cjs",
+  "module": "./dist/xhlp.esm.js",
+  "browser": "./dist/xhlp.esm.js",
+  "unpkg": "./dist/xhlp.global.js",
+  "jsdelivr": "./dist/xhlp.global.js",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./dist/xhlp.esm.js",
+      "require": "./dist/xhlp.cjs"
+    },
+    "./styles.css": "./dist/xhlp.css",
+    "./webview": {
+      "types": "./types/webview.d.ts",
+      "import": "./dist/webview.esm.js",
+      "require": "./dist/webview.cjs"
+    },
+    "./node": {
+      "types": "./types/node.d.ts",
+      "import": "./dist/node.esm.js",
+      "require": "./dist/node.cjs"
+    },
+    "./adapters/memory": {
+      "types": "./types/memory.d.ts",
+      "import": "./dist/adapters/memory.esm.js",
+      "require": "./dist/adapters/memory.cjs"
+    },
+    "./adapters/acode": {
+      "types": "./types/acode.d.ts",
+      "import": "./dist/adapters/acode.esm.js",
+      "require": "./dist/adapters/acode.cjs"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "types",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

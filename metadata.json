@@ -1,0 +1,6 @@
+{
+  "name": "Android Builder Pro Workbench",
+  "description": "Implementation workbench for the Android Builder Pro (ABP) audit and improvement plan — P0 patches, toolchain matrix, InstallDriver, XML preview engine, and high-thinking engineering analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

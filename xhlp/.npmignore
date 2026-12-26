@@ -1,0 +1,4 @@
+tests/
+build.mjs
+*.log
+.DS_Store
