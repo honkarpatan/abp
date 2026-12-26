@@ -1,6 +1,7 @@
 import { BaseView } from './BaseView.js';
 import { ViewGroup } from './ViewGroup.js';
 import { cleanId, escapeAttr, escapeHtml, getAttr } from '../../utils/htmlUtils.js';
+import { renderSvgIcon } from '../../utils/icons.js';
 
 /**
  * Authentic preview renderers for Material/AndroidX input & selection widgets:
@@ -36,9 +37,9 @@ export class TextInputLayout extends ViewGroup {
             }
         }
         const endBadge = endIconMode === 'password_toggle'
-            ? `<span style="font-size:13px;opacity:0.6;flex-shrink:0;">&#128065;</span>`
+            ? `<span class="til-end-icon" data-password-toggle="true" style="color:#6B7280;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;cursor:pointer;">${renderSvgIcon('visibility', { size: 20 })}</span>`
             : endIconMode === 'clear_text'
-                ? `<span style="font-size:14px;opacity:0.6;flex-shrink:0;">&times;</span>`
+                ? `<span class="til-end-icon" style="color:#6B7280;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;cursor:pointer;">${renderSvgIcon('close', { size: 18 })}</span>`
                 : '';
 
         const boxStyle = isOutlined
@@ -80,7 +81,7 @@ export class Chip extends BaseView {
         const strokeW = this.converter.parse(getAttr(attr, 'chipStrokeWidth') || '1dp', this.resolver);
         const radius = this.converter.parse(getAttr(attr, 'chipCornerRadius') || '8dp', this.resolver);
         const closeIcon = getAttr(attr, 'closeIconVisible') === 'true'
-            ? `<span style="margin-left:6px; font-size:13px; opacity:0.65;">&times;</span>`
+            ? `<span style="margin-left:6px; display:inline-flex; align-items:center; opacity:0.7;">${renderSvgIcon('close', { size: 14 })}</span>`
             : '';
         const idAttr = cleanId(getAttr(attr, 'id')) ? `id="${escapeAttr(cleanId(getAttr(attr, 'id')))}"` : '';
         return `<div ${idAttr} class="android-view material-chip" data-checked="${checked}" style="${baseStyle} display:inline-flex; align-items:center; height:32px; padding:0 12px; border-radius:${radius}; border:${strokeW} solid ${strokeColor}; background:${bg}; color:${fg}; font-size:13px; font-weight:500; font-family:Roboto,sans-serif; white-space:nowrap;">${escapeHtml(text)}${closeIcon}</div>`;
@@ -110,7 +111,7 @@ export class Spinner extends BaseView {
         const entries = entriesRef && this.resolver.resolveStringArray ? this.resolver.resolveStringArray(entriesRef) : [];
         const label = entries.length > 0 ? entries[0] : this.resolver.resolveString(getAttr(attr, 'prompt') || 'Select option');
         const idAttr = cleanId(getAttr(attr, 'id')) ? `id="${escapeAttr(cleanId(getAttr(attr, 'id')))}"` : '';
-        return `<div ${idAttr} class="android-view android-spinner" data-entries-count="${entries.length}" style="${baseStyle} display:flex; align-items:center; justify-content:space-between; min-height:40px; padding:0 10px; border-bottom:1px solid #9CA3AF; font-size:14px; font-family:Roboto,sans-serif; color:#1F2937;"><span>${escapeHtml(label)}</span><span style="font-size:10px; opacity:0.7;">&#9660;</span></div>`;
+        return `<div ${idAttr} class="android-view android-spinner" data-entries-count="${entries.length}" style="${baseStyle} display:flex; align-items:center; justify-content:space-between; min-height:40px; padding:0 10px; border-bottom:1px solid #9CA3AF; font-size:14px; font-family:Roboto,sans-serif; color:#1F2937;"><span>${escapeHtml(label)}</span>${renderSvgIcon('arrowDropDown', { size: 20, color: '#6B7280' })}</div>`;
     }
 }
 
@@ -123,7 +124,7 @@ export class RatingBar extends BaseView {
         const tint = this.resolver.resolveColor(getAttr(attr, 'progressTint') || '#F59E0B');
         const stars = Array.from({ length: numStars }, (_, i) => {
             const filled = i + 1 <= Math.round(rating);
-            return `<span style="color:${filled ? tint : '#D1D5DB'}; font-size:20px; line-height:1;">&#9733;</span>`;
+            return renderSvgIcon('star', { size: 20, color: filled ? tint : '#D1D5DB' });
         }).join('');
         const idAttr = cleanId(getAttr(attr, 'id')) ? `id="${escapeAttr(cleanId(getAttr(attr, 'id')))}"` : '';
         return `<div ${idAttr} class="android-view rating-bar" data-rating="${rating}" data-stars="${numStars}" style="${baseStyle} display:inline-flex; align-items:center; gap:2px;">${stars}</div>`;
@@ -136,6 +137,6 @@ export class SearchView extends BaseView {
         const baseStyle = await this.getBaseStyles(attr, parentType || 'ViewGroup');
         const hint = this.resolver.resolveString(getAttr(attr, 'queryHint') || 'Search...');
         const idAttr = cleanId(getAttr(attr, 'id')) ? `id="${escapeAttr(cleanId(getAttr(attr, 'id')))}"` : '';
-        return `<div ${idAttr} class="android-view search-view" style="${baseStyle} display:flex; align-items:center; gap:8px; height:42px; padding:0 12px; border-radius:21px; background:#F3F4F6; border:1px solid #E5E7EB; font-size:14px; color:#6B7280; font-family:Roboto,sans-serif;"><span style="font-size:14px;">&#128269;</span><span>${escapeHtml(hint)}</span></div>`;
+        return `<div ${idAttr} class="android-view search-view" style="${baseStyle} display:flex; align-items:center; gap:8px; height:42px; padding:0 12px; border-radius:21px; background:#F3F4F6; border:1px solid #E5E7EB; font-size:14px; color:#6B7280; font-family:Roboto,sans-serif;">${renderSvgIcon('search', { size: 18, color: '#6B7280' })}<span>${escapeHtml(hint)}</span></div>`;
     }
 }

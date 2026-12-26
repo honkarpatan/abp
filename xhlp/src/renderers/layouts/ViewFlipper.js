@@ -1,5 +1,6 @@
 import { FrameLayout } from './FrameLayout.js';
 import { LogManager } from '../../core/LogManager.js';
+import { cleanId, escapeAttr, getAttr } from '../../utils/htmlUtils.js';
 
 export class ViewFlipper extends FrameLayout {
     constructor(resolver) {
@@ -34,8 +35,9 @@ export class ViewFlipper extends FrameLayout {
         
         LogManager.i(TAG, `Settings: Interval=${interval}ms, AutoStart=${autoStart}, DefaultChildIndex=${displayedChildIndex}`);
 
-        // Unique ID for JS targeting
-        const flipperId = `flipper_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        // Preserve XML ID if provided, fallback to generated ID for JS targeting
+        const xmlId = cleanId(getAttr(attr, 'id'));
+        const flipperId = xmlId ? escapeAttr(xmlId) : `flipper_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
 
         const frameStyle = `
             display: grid;

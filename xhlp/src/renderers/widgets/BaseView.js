@@ -151,7 +151,7 @@ export class BaseView {
             } 
             else if (lg.includes('right') || lg.includes('end')) {
                 style['margin-left'] = 'auto';
-                style['margin-right'] = '0'; 
+                style['margin-right'] = mRightVal !== '0dp' ? this.converter.parse(mRightVal) : '0';
             }
         }
 

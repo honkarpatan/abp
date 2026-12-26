@@ -16,6 +16,17 @@ import { SystemDrawableAliases } from '../drawables/defaults/SystemDrawableAlias
 
 const ALL_SYSTEM_DRAWABLES = { ...SystemDrawables, ...SystemDrawableAliases };
 
+// Built-in strings shipped by com.google.android.material / AndroidX AARs (not in user res/values/strings.xml)
+const SYSTEM_STRINGS = {
+    appbar_scrolling_view_behavior: 'com.google.android.material.appbar.AppBarLayout$ScrollingViewBehavior',
+    bottom_sheet_behavior: 'com.google.android.material.bottomsheet.BottomSheetBehavior',
+    side_sheet_behavior: 'com.google.android.material.sidesheet.SideSheetBehavior',
+    searchbar_scrolling_view_behavior: 'com.google.android.material.search.SearchBar$ScrollingViewBehavior',
+    hide_bottom_view_on_scroll_behavior: 'com.google.android.material.behavior.HideBottomViewOnScrollBehavior',
+    fab_transformation_scrim_behavior: 'com.google.android.material.transformation.FabTransformationScrimBehavior',
+    fab_transformation_sheet_behavior: 'com.google.android.material.transformation.FabTransformationSheetBehavior'
+};
+
 export class ResourceResolver {
     constructor(projectContext) {
         this.context = projectContext;
@@ -29,6 +40,7 @@ export class ResourceResolver {
         this.arrays = new Map();
         this.plurals = new Map();
         this.drawables = new Map();
+        this.appLabel = null;
 
         this.parser = new XmlParser();
         this.domParser = createDOMParser();
@@ -111,6 +123,7 @@ export class ResourceResolver {
         });
 
         let theme = await this.manifestParser.getAppTheme(projectRoot, fs);
+        this.appLabel = await this.manifestParser.getAppLabel(projectRoot, fs);
         const cleanTheme = theme ? theme.replace(/^@style\//, '') : null;
         const availableStyles = this.styleParser.getStyleNames();
 
@@ -159,7 +172,7 @@ export class ResourceResolver {
         let depth = 0;
         while (current.startsWith('@string/') && depth < 4) {
             const name = current.slice('@string/'.length);
-            const next = this.strings.get(name);
+            const next = this.strings.get(name) ?? SYSTEM_STRINGS[name];
             if (next === undefined) {
                 LogManager.w(this.TAG, `String resource not found: @string/${name}`);
                 return current;
@@ -168,6 +181,22 @@ export class ResourceResolver {
             depth++;
         }
         return current;
+    }
+
+    /**
+     * Resolves the Android application display name (Manifest android:label -> @string/app_name).
+     */
+    getAppName() {
+        if (this.appLabel) {
+            const resolved = this.resolveString(this.appLabel);
+            if (resolved && !resolved.startsWith('@string/')) return resolved;
+        }
+        const fromAppName = this.strings.get('app_name');
+        if (fromAppName) {
+            const resolved = this.resolveString(fromAppName);
+            if (resolved && !resolved.startsWith('@string/')) return resolved;
+        }
+        return null;
     }
 
     resolveDimen(val) {
@@ -281,6 +310,10 @@ export class ResourceResolver {
     async resolveDrawable(drawableName) {
         if (!drawableName || typeof drawableName !== 'string') return null;
 
+        const isAndroidRef =
+            drawableName.startsWith('@android:drawable/') ||
+            drawableName.startsWith('android:drawable/') ||
+            drawableName.startsWith('@android:mipmap/');
         const isMipmap = drawableName.startsWith('@mipmap/') || drawableName.startsWith('@android:mipmap/');
         const name = drawableName
             .replace(/^@android:drawable\//, '')
@@ -289,8 +322,15 @@ export class ResourceResolver {
             .replace(/^@android:mipmap\//, '')
             .replace(/^@mipmap\//, '');
 
-        const cacheKey = `${isMipmap ? 'mipmap' : 'drawable'}:${name}`;
+        const cacheKey = `${isAndroidRef ? 'android:' : ''}${isMipmap ? 'mipmap' : 'drawable'}:${name}`;
         if (this.drawables.has(cacheKey)) return this.drawables.get(cacheKey);
+
+        // Skip scanning project res/ folders for explicit @android:framework drawables
+        if (isAndroidRef && ALL_SYSTEM_DRAWABLES[name]) {
+            const sys = { type: 'svg', value: ALL_SYSTEM_DRAWABLES[name] };
+            this.drawables.set(cacheKey, sys);
+            return sys;
+        }
 
         try {
             const result = await this.context.getDrawable(name, isMipmap);

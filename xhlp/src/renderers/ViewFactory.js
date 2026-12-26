@@ -47,6 +47,7 @@ import { UnsupportedView } from './widgets/UnsupportedView.js';
 import { BottomNavigationView, TabLayout, BottomAppBar, MaterialDivider } from './widgets/MaterialNavWidgets.js';
 import { TextInputLayout, Chip, RadioButton, Spinner, RatingBar, SearchView } from './widgets/MaterialInputWidgets.js';
 import { RadioGroup, ChipGroup, TableLayout, TableRow, ToggleButton, CheckedTextView, TextClock } from './widgets/ExtraWidgets.js';
+import { MapView } from './widgets/MapView.js';
 
 export class ViewFactory {
     constructor(resolver) {
@@ -299,8 +300,17 @@ export class ViewFactory {
         this.register('com.google.android.material.divider.MaterialDivider', materialDivider);
         this.register('ViewStub', this.registry.get('View'));
 
+        const mapView = new MapView(this.resolver);
+        this.register('MapView', mapView);
+        this.register('com.google.android.gms.maps.MapView', mapView);
+        this.register('org.osmdroid.views.MapView', mapView);
+        this.register('SupportMapFragment', mapView);
+        this.register('com.google.android.gms.maps.SupportMapFragment', mapView);
+        this.register('MapFragment', mapView);
+        this.register('com.google.android.gms.maps.MapFragment', mapView);
+
         for (const unsupported of [
-            'WebView', 'SurfaceView', 'TextureView', 'MapView', 'SupportMapFragment',
+            'WebView', 'SurfaceView', 'TextureView',
             'AdView', 'LottieAnimationView', 'CalendarView', 'DatePicker', 'TimePicker',
             'VideoView', 'NumberPicker', 'ComposeView'
         ]) {

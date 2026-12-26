@@ -255,7 +255,8 @@ export class RelativeSolver {
         }
 
         // --- MEASURE TEXT & BUTTONS ---
-        if ((w === 0 || h === 0) && (node.type === 'TextView' || node.type === 'Button')) {
+        const simpleLeafType = (node.type || '').split('.').pop();
+        if ((w === 0 || h === 0) && (simpleLeafType.includes('TextView') || simpleLeafType.includes('Button'))) {
             let maxTextWidth = Number.MAX_SAFE_INTEGER;
             if (fixedWidthConstraint) maxTextWidth = fixedWidthConstraint;
             else if (wAttr === 'match_parent') maxTextWidth = w;
@@ -303,13 +304,13 @@ export class RelativeSolver {
         // --- MEASURE GROUPS (LinearLayout, RelativeLayout, etc) ---
         // Preserving this logic from the original file as it was missing in the simplified snippet
         if ((w === 0 || h === 0) && node.children && node.children.length > 0) {
-            const type = node.type || '';
+            const type = (node.type || '').split('.').pop();
+            const isGoneChild = (c) => this._getAttr(c.attributes, 'visibility') === 'gone';
             
             if (type.includes('RelativeLayout')) {
                 const availableW = (w > 0) ? w : this.parentW;
                 const innerW = Math.max(0, availableW - pl - pr);
                 
-                // Recursively solve inner relative layout
                 const simSolver = new this.constructor();
                 simSolver.solve(node.children, innerW, Number.MAX_SAFE_INTEGER, {left:0, top:0, right:0, bottom:0});
                 
@@ -318,13 +319,12 @@ export class RelativeSolver {
                 
                 simSolver.nodes.forEach(n => {
                     if (!n.isGone) {
+                        const childMargins = this._getMargins(n.node.attributes);
                         if (Number.isFinite(n.y) && n.y < 1000000) { 
-                            const childMargins = this._getMargins(n.node.attributes); // Updated to use helper
                             const bottom = n.y + n.h + childMargins.bottom;
                             if (bottom > maxBottom) maxBottom = bottom;
                         }
                         if (Number.isFinite(n.x)) {
-                            const childMargins = this._getMargins(n.node.attributes); // Updated to use helper
                             const right = n.x + n.w + childMargins.right;
                             if (right > maxRight) maxRight = right;
                         }
@@ -334,34 +334,127 @@ export class RelativeSolver {
                 if (h === 0 && maxBottom > 0) h = pt + maxBottom + pb;
                 if (w === 0 && maxRight > 0) w = pl + maxRight + pr;
             }
-            else if (type.includes('LinearLayout')) {
-                const orientation = this._getAttr(node.attributes, 'orientation') || 'horizontal';
+            else if (type.includes('LinearLayout') || type === 'TableLayout' || type === 'RadioGroup') {
+                const defaultVert = type === 'TableLayout' || type === 'RadioGroup';
+                const orientation = this._getAttr(node.attributes, 'orientation') || (defaultVert ? 'vertical' : 'horizontal');
                 const isVert = orientation === 'vertical';
                 let maxB = 0; let sumH = 0; let maxW = 0; let sumW = 0;
                 
                 node.children.forEach(c => {
+                    if (isGoneChild(c)) return;
                     const size = this._measureNode(c);
-                    const childW = size.w;
-                    const childH = size.h;
-                    
-                    const childMargins = this._getMargins(c.attributes); // Updated to use helper
-                    const mt = childMargins.top;
-                    const mb = childMargins.bottom;
-                    const ml = childMargins.left;
-                    const mr = childMargins.right;
-
-                    const effectiveH = childH + mt + mb;
-                    const effectiveW = childW + ml + mr;
-                    
+                    const childMargins = this._getMargins(c.attributes);
+                    const effectiveH = size.h + childMargins.top + childMargins.bottom;
+                    const effectiveW = size.w + childMargins.left + childMargins.right;
                     sumH += effectiveH;
                     if (effectiveH > maxB) maxB = effectiveH;
-                    
                     sumW += effectiveW;
                     if (effectiveW > maxW) maxW = effectiveW;
                 });
                 
                 if (h === 0) h = (isVert ? sumH : maxB) + pt + pb;
                 if (w === 0) w = (isVert ? maxW : sumW) + pl + pr;
+            }
+            else if (type === 'TableRow') {
+                let maxB = 0; let sumW = 0;
+                node.children.forEach(c => {
+                    if (isGoneChild(c)) return;
+                    const size = this._measureNode(c);
+                    const cm = this._getMargins(c.attributes);
+                    maxB = Math.max(maxB, size.h + cm.top + cm.bottom);
+                    sumW += size.w + cm.left + cm.right;
+                });
+                if (h === 0) h = maxB + pt + pb;
+                if (w === 0) w = sumW + pl + pr;
+            }
+            else if (type === 'GridLayout') {
+                const colCount = Math.max(1, parseInt(this._getAttr(attr, 'columnCount') || '1', 10));
+                const gapPx = this._getAttr(attr, 'useDefaultMargins') === 'true' ? 8 : 0;
+                const rowHeights = [];
+                const colWidths = new Array(colCount).fill(0);
+                let col = 0; let row = 0;
+                node.children.forEach(c => {
+                    if (isGoneChild(c)) return;
+                    const size = this._measureNode(c);
+                    const cm = this._getMargins(c.attributes);
+                    const span = Math.max(1, parseInt(this._getAttr(c.attributes, 'layout_columnSpan') || '1', 10));
+                    const rAttr = this._getAttr(c.attributes, 'layout_row');
+                    const cAttr = this._getAttr(c.attributes, 'layout_column');
+                    const r = rAttr !== null && rAttr !== undefined && rAttr !== '' ? Math.max(0, parseInt(rAttr, 10)) : row;
+                    const cc = cAttr !== null && cAttr !== undefined && cAttr !== '' ? Math.max(0, parseInt(cAttr, 10)) : col;
+                    const effH = size.h + cm.top + cm.bottom;
+                    const effW = size.w + cm.left + cm.right;
+                    rowHeights[r] = Math.max(rowHeights[r] || 0, effH);
+                    if (cc < colCount) colWidths[cc] = Math.max(colWidths[cc], effW / span);
+                    col = cc + span;
+                    if (col >= colCount) { col = 0; row = r + 1; }
+                });
+                const totalRowH = rowHeights.reduce((a, b) => a + (b || 0), 0) + gapPx * Math.max(0, rowHeights.filter(Boolean).length - 1);
+                const totalColW = colWidths.reduce((a, b) => a + b, 0) + gapPx * Math.max(0, colCount - 1);
+                if (h === 0) h = totalRowH + pt + pb;
+                if (w === 0) w = totalColW + pl + pr;
+            }
+            else if (type === 'ConstraintLayout') {
+                // Use node object keys + explicit ID map so anonymous children never suffer random-ID mismatches
+                const idToNode = new Map();
+                const childSizeMap = new Map();
+                const childTopMap = new Map();
+                node.children.forEach(c => {
+                    if (isGoneChild(c)) return;
+                    const rawId = c.attributes?.id || c.attributes?.['android:id'];
+                    if (rawId) idToNode.set(rawId.replace(/@\+?id\//, '').trim(), c);
+                    childSizeMap.set(c, this._measureNode(c));
+                });
+                const getTop = (c, depth = 0) => {
+                    if (depth > 10) return 0;
+                    if (childTopMap.has(c)) return childTopMap.get(c);
+                    const ca = c.attributes || {};
+                    const cm = this._getMargins(ca);
+                    const topToBot = this._getRef(ca, 'layout_constraintTop_toBottomOf');
+                    const topToTop = this._getRef(ca, 'layout_constraintTop_toTopOf');
+                    let y = cm.top;
+                    if (topToBot && topToBot !== 'parent') {
+                        const anchor = idToNode.get(topToBot.trim());
+                        if (anchor && !isGoneChild(anchor)) {
+                            y = getTop(anchor, depth + 1) + (childSizeMap.get(anchor)?.h || 0) + cm.top;
+                        }
+                    } else if (topToTop && topToTop !== 'parent') {
+                        const anchor = idToNode.get(topToTop.trim());
+                        if (anchor && !isGoneChild(anchor)) {
+                            y = getTop(anchor, depth + 1) + cm.top;
+                        }
+                    }
+                    childTopMap.set(c, y);
+                    return y;
+                };
+                let maxB = 0; let maxW = 0;
+                node.children.forEach(c => {
+                    if (isGoneChild(c)) return;
+                    const sz = childSizeMap.get(c) || { w: 0, h: 0 };
+                    const cm = this._getMargins(c.attributes);
+                    const bottom = getTop(c) + sz.h + cm.bottom;
+                    if (bottom > maxB) maxB = bottom;
+                    maxW = Math.max(maxW, sz.w + cm.left + cm.right);
+                });
+                if (h === 0) h = maxB + pt + pb;
+                if (w === 0) w = maxW + pl + pr;
+            }
+            else if (type === 'FrameLayout' || type === 'CardView' || type === 'MaterialCardView') {
+                const cp = this._parsePx(attr['app:contentPadding'] || attr.contentPadding);
+                const cpl = this._parsePx(attr['app:contentPaddingLeft'] || attr['app:contentPaddingStart'] || attr.contentPaddingLeft) || cp || pl;
+                const cpr = this._parsePx(attr['app:contentPaddingRight'] || attr['app:contentPaddingEnd'] || attr.contentPaddingRight) || cp || pr;
+                const cpt = this._parsePx(attr['app:contentPaddingTop'] || attr.contentPaddingTop) || cp || pt;
+                const cpb = this._parsePx(attr['app:contentPaddingBottom'] || attr.contentPaddingBottom) || cp || pb;
+                let maxB = 0; let maxW = 0;
+                node.children.forEach(c => {
+                    if (isGoneChild(c)) return;
+                    const sz = this._measureNode(c);
+                    const cm = this._getMargins(c.attributes);
+                    maxB = Math.max(maxB, sz.h + cm.top + cm.bottom);
+                    maxW = Math.max(maxW, sz.w + cm.left + cm.right);
+                });
+                if (h === 0) h = maxB + cpt + cpb;
+                if (w === 0) w = maxW + cpl + cpr;
             }
         }
 
@@ -378,10 +471,14 @@ export class RelativeSolver {
     _solveX(node) {
         if (node.solvedX) return node.x;
 
-        // 🔥 Circular Dependency Detection
+        // Circular Dependency Detection
         if (node.isStackX) {
-            LogManager.e(this.TAG, `Circular dependency detected (Horizontal) for view: ${node.id}`);
-            return 0; // Break loop
+            LogManager.w(this.TAG, `[Lint] Circular dependency detected (Horizontal) for view: ${node.id}. Anchoring to parent start.`);
+            const margins = this._getMargins(node.node.attributes);
+            node.x = this.padding.left + margins.left;
+            node.isStackX = false;
+            node.solvedX = true;
+            return node.x;
         }
         node.isStackX = true;
 
@@ -451,10 +548,14 @@ export class RelativeSolver {
     _solveY(node) {
         if (node.solvedY) return node.y;
 
-        // 🔥 Circular Dependency Detection
+        // Circular Dependency Detection
         if (node.isStackY) {
-            LogManager.e(this.TAG, `Circular dependency detected (Vertical) for view: ${node.id}`);
-            return 0; // Break loop
+            LogManager.w(this.TAG, `[Lint] Circular dependency detected (Vertical) for view: ${node.id}. Anchoring to parent top.`);
+            const margins = this._getMargins(node.node.attributes);
+            node.y = this.padding.top + margins.top;
+            node.isStackY = false;
+            node.solvedY = true;
+            return node.y;
         }
         node.isStackY = true;
 
@@ -591,7 +692,7 @@ export class RelativeSolver {
     }
     _getAttr(attr, name) {
         if (!attr) return null;
-        return attr[name] || attr[`android:${name}`];
+        return attr[name] || attr[`android:${name}`] || attr[`app:${name}`];
     }
     _getBool(attr, name) { const val = this._getAttr(attr, name); return val === 'true'; }
     _getRef(attr, name) { const val = this._getAttr(attr, name); return val ? val.replace(/@\+?id\//, '') : null; }

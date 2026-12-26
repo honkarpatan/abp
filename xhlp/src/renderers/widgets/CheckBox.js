@@ -70,7 +70,9 @@ export class CheckBox extends TextView {
         else if (gravity.includes('end') || gravity.includes('right')) justify = 'flex-end';
         
         // Flex Container Style
-        const newStyle = `display: flex; flex-direction: row; align-items: center; justify-content: ${justify};`;
+        const hAttr = get('layout_height');
+        const minH = (!hAttr || hAttr === 'wrap_content') ? 'min-height: 36px;' : '';
+        const newStyle = `display: flex; flex-direction: row; align-items: center; justify-content: ${justify}; ${minH}`;
         html = html.replace('style="', `style="${newStyle} `);
 
         // ৪. Text Span Growth

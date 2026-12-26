@@ -65,6 +65,8 @@ export { AttributeHelper } from './solvers/utils/AttributeHelper.js';
 export { ViewFactory } from './renderers/ViewFactory.js';
 export { BlueprintRenderer } from './renderers/blueprint/BlueprintRenderer.js';
 export { escapeHtml, escapeAttr, getAttr, cleanId, patchRootElement } from './utils/htmlUtils.js';
+export { ICONS, renderSvgIcon } from './utils/icons.js';
+export * as editor from './editor/index.js';
 
 import { PreviewEngine } from './core/PreviewEngine.js';
 

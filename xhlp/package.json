@@ -49,6 +49,10 @@
       "import": "./dist/adapters/acode.esm.js",
       "require": "./dist/adapters/acode.cjs"
     },
+    "./editor": {
+      "import": "./dist/editor.esm.js",
+      "require": "./dist/editor.cjs"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },

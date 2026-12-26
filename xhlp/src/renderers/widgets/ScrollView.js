@@ -1,4 +1,5 @@
 import { BaseView } from './BaseView.js';
+import { cleanId, escapeAttr, getAttr } from '../../utils/htmlUtils.js';
 
 export class ScrollView extends BaseView {
     
@@ -23,7 +24,7 @@ export class ScrollView extends BaseView {
         let cssOverscroll = 'auto';
         if (overScroll === 'never') cssOverscroll = 'none';
 
-        // 🔥 FIX: Handle fillViewport
+        // Handle fillViewport
         const fillViewport = attr['android:fillViewport'] === 'true' || attr['fillViewport'] === 'true';
 
         const layoutStyle = `
@@ -37,18 +38,18 @@ export class ScrollView extends BaseView {
         `;
 
         const childrenHtmlArray = await Promise.all(node.children.map(async child => {
-            // Pass Reduced Width to Children
             let childHtml = await renderChildCallback(child, 'ScrollView', innerWidth, innerHeight);
-            
-            // 🔥 If fillViewport is true, force child to take at least full height
             if (fillViewport) {
                 childHtml = childHtml.replace(/style="([^"]*)"/, `style="$1 min-height: ${innerHeight}px;"`);
             }
             return childHtml;
         }));
 
+        const viewId = cleanId(getAttr(attr, 'id'));
+        const idAttr = viewId ? `id="${escapeAttr(viewId)}"` : '';
+
         return `
-            <div class="android-view scroll-view" style="${baseStyle} ${layoutStyle}">
+            <div ${idAttr} class="android-view scroll-view" style="${baseStyle} ${layoutStyle}">
                 ${childrenHtmlArray.join('')}
             </div>
         `;

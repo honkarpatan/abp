@@ -215,15 +215,15 @@ export class TextMeasurer {
         };
 
         this.charWidthRatioMap = {
-            'monospace': 0.60,
-            'serif': 0.50,
-            'sans-serif-condensed': 0.45,
-            'sans-serif-light': 0.49,
-            'sans-serif-thin': 0.48,
-            'sans-serif-medium': 0.54,
-            'sans-serif': 0.52,
-            'casual': 0.52,
-            'cursive': 0.48
+            'monospace': 0.61,
+            'serif': 0.53,
+            'sans-serif-condensed': 0.48,
+            'sans-serif-light': 0.52,
+            'sans-serif-thin': 0.50,
+            'sans-serif-medium': 0.58,
+            'sans-serif': 0.57,
+            'casual': 0.55,
+            'cursive': 0.50
         };
 
         this.config = {

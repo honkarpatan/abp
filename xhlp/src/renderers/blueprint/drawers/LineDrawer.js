@@ -1,15 +1,19 @@
 /**
- * LineDrawer.js - COMPLETE VERSION
- * - Straight, Spring, Elbow, Detour paths
- * - Chain connections with link symbols
- * - Visualizes Horizontal/Vertical Bias (e.g., "30%")
- * - Proper arrow angle calculation & Guideline support
+ * LineDrawer.js - V5.1
+ * - Smart symmetric lane offsets:
+ *     * 1 constraint / chain on a pair -> DEAD CENTER (offset = 0)
+ *     * 2 bidirectional chains / parallel links -> symmetrically centered (±4.5px)
+ *     * 3+ links -> evenly fanned around 0
+ * - Perfectly centered Shadow-DOM-safe chain links (no off-center 24x24 symbol bug!)
+ * - Flexible modern mind-map / Android Studio smooth Bézier curves for diagonal constraints
+ * - Nested parent bounds measurement (anchors to actual ConstraintLayout parent)
  */
 
-import { LogManager } from '../../../core/LogManager.js';
 import { PathGenerator } from '../utils/PathGenerator.js';
 import { GeometryHelper } from '../utils/GeometryHelper.js';
 import { ColorHelper } from '../utils/ColorHelper.js';
+
+const LANE_GAP_PX = 9;
 
 export class LineDrawer {
     constructor(svgManager) {
@@ -17,501 +21,478 @@ export class LineDrawer {
         this.pathGen = new PathGenerator();
         this.geometry = new GeometryHelper();
         this.colors = new ColorHelper();
-        
+
         this.config = {
-            SPRING_MIN_LENGTH: 25,
-            ELBOW_THRESHOLD: 50,
-            DETOUR_MIN_LENGTH: 30,
-            DETOUR_OFFSET: 30,
-            CHAIN_LINK_SIZE: 18,
-            CHAIN_LINK_STEP: 14
+            SPRING_MIN_LENGTH: 24,
+            DETOUR_MIN_LENGTH: 28,
+            DETOUR_OFFSET: 28,
+            CHAIN_LINK_STEP: 14,
+            LANE_GAP: LANE_GAP_PX,
         };
-        
+
         this.constraintData = null;
+        this._laneMap = new Map();
+        this._liveBias = null;
+    }
+
+    setLiveBias(liveBias) {
+        this._liveBias = liveBias && liveBias.id ? liveBias : null;
     }
 
     /**
-    * Draw all constraints for a view
-    */
+     * Precompute symmetric perpendicular lane offsets per unordered physical edge pair.
+     * Guarantees:
+     *  - Single constraint/chain on an edge pair -> offset 0 (EXACT CENTER!)
+     *  - Opposite edges of same widget (e.g. centered startToStart=parent + endToEnd=parent) -> BOTH 0!
+     *  - Dual opposing chains sharing the same gap (A.endToStart=B & B.startToEnd=A) -> -4.5px / +4.5px symmetrically
+     */
+    prepareLanes(constraintData, selectedId = null) {
+        this._laneMap.clear();
+        if (!constraintData) return;
+
+        const groups = new Map();
+        const addEdge = (srcId, attr, axis, edgeKey, srcEdge, tgtEdge) => {
+            if (!attr) return;
+            const tgtId = this._extractId(attr);
+            if (!tgtId) return;
+            if (selectedId && srcId !== selectedId && tgtId !== selectedId) return;
+
+            const p1 = `${srcId}:${srcEdge}`;
+            // Scope virtual 'parent' to source node so unrelated siblings anchored to parent stay centered
+            const p2 = tgtId === 'parent' ? `parent#${srcId}:${tgtEdge}` : `${tgtId}:${tgtEdge}`;
+            const [a, b] = p1 < p2 ? [p1, p2] : [p2, p1];
+            const groupKey = `${axis}|${a}|${b}`;
+            const lineKey = `${axis}|${srcId}|${edgeKey}|${tgtId}`;
+
+            if (!groups.has(groupKey)) groups.set(groupKey, []);
+            const arr = groups.get(groupKey);
+            if (!arr.includes(lineKey)) arr.push(lineKey);
+        };
+
+        constraintData.forEach((c) => {
+            if (c.isGuideline || c.isBarrier) return;
+            addEdge(c.id, c.startToStart, 'h', 'startToStart', 'left', 'left');
+            addEdge(c.id, c.startToEnd, 'h', 'startToEnd', 'left', 'right');
+            addEdge(c.id, c.endToStart, 'h', 'endToStart', 'right', 'left');
+            addEdge(c.id, c.endToEnd, 'h', 'endToEnd', 'right', 'right');
+            addEdge(c.id, c.topToTop, 'v', 'topToTop', 'top', 'top');
+            addEdge(c.id, c.topToBottom, 'v', 'topToBottom', 'top', 'bottom');
+            addEdge(c.id, c.bottomToTop, 'v', 'bottomToTop', 'bottom', 'top');
+            addEdge(c.id, c.bottomToBottom, 'v', 'bottomToBottom', 'bottom', 'bottom');
+        });
+
+        groups.forEach((keys) => {
+            const count = keys.length;
+            keys.forEach((k, idx) => {
+                this._laneMap.set(k, PathGenerator.computeLaneOffset(idx, count, this.config.LANE_GAP));
+            });
+        });
+    }
+
+    _getLaneOffset(axis, srcId, edgeKey, tgtId) {
+        const key = `${axis}|${srcId}|${edgeKey}|${tgtId}`;
+        return this._laneMap.has(key) ? this._laneMap.get(key) : 0;
+    }
+
+    _getParentRect(element, root, scaleX, scaleY) {
+        const p = element?.parentElement;
+        if (p && p !== root && root.contains(p)) {
+            return this.geometry.getRelativeRect(p, root, scaleX, scaleY);
+        }
+        return {
+            left: 0,
+            top: 0,
+            right: root.offsetWidth,
+            bottom: root.offsetHeight,
+            width: root.offsetWidth,
+            height: root.offsetHeight,
+        };
+    }
+
     draw(svg, constraint, rootElement, selectedId, scaleX = 1, scaleY = 1) {
         if (constraint.isGuideline || constraint.isBarrier) return;
-        
+
         const element = rootElement.querySelector(`[id="${constraint.id}"]`);
         if (!element) return;
-        
+        if (typeof element.closest === 'function' && !element.closest('.constraint-layout') && rootElement.querySelector?.('.constraint-layout')) {
+            return;
+        }
+
         const rect = this.geometry.getRelativeRect(element, rootElement, scaleX, scaleY);
-        
-        // Calculate opacity
+        const parentRect = this._getParentRect(element, rootElement, scaleX, scaleY);
+
         let opacity = 1.0;
         if (selectedId) {
-            // Check if this view is the selected one, or targeted by circular constraint
-            const circleTargetId = constraint.circleTo ? constraint.circleTo.replace(/@\+?id\//, '') : null;
-            
-            // Check if this view is a target of the selected view's constraints (Basic check)
-            if (constraint.id === selectedId || circleTargetId === selectedId) {
-                opacity = 1.0;
-            } else {
-                opacity = 0.15; // Dim others
-            }
+            const circleTargetId = constraint.circleTo ? this._extractId(constraint.circleTo) : null;
+            const touchesSelected = constraint.id === selectedId || circleTargetId === selectedId || this._referencesId(constraint, selectedId);
+            opacity = touchesSelected ? 1.0 : 0.16;
         }
-        
-        // Draw based on type
+
         if (constraint.circleTo) {
-            this.drawCircular(svg, constraint, rect, rootElement, opacity, scaleX, scaleY);
+            this.drawCircular(svg, constraint, rect, parentRect, rootElement, selectedId, opacity, scaleX, scaleY);
         } else {
-            this.drawHorizontal(svg, constraint, rect, rootElement, selectedId, opacity, scaleX, scaleY);
-            this.drawVertical(svg, constraint, rect, rootElement, selectedId, opacity, scaleX, scaleY);
+            this.drawHorizontal(svg, constraint, rect, parentRect, rootElement, selectedId, opacity, scaleX, scaleY);
+            this.drawVertical(svg, constraint, rect, parentRect, rootElement, selectedId, opacity, scaleX, scaleY);
         }
     }
 
-    /**
-    * Draw horizontal constraints & Bias Text
-    */
-    drawHorizontal(svg, c, rect, root, selectedId, opacity, scaleX, scaleY) {
-        const centerY = rect.top + rect.height / 2;
-        
-        const hasStart = c.startToStart || c.startToEnd;
-        const hasEnd = c.endToStart || c.endToEnd;
-        
-        // ALIGNMENT CHECK
-        let isAlignment = false;
-        let t1 = null, t2 = null;
+    _referencesId(c, id) {
+        return [
+            c.startToStart, c.startToEnd, c.endToStart, c.endToEnd,
+            c.topToTop, c.topToBottom, c.bottomToTop, c.bottomToBottom,
+            c.baselineToBaseline,
+        ].some((val) => this._extractId(val) === id);
+    }
 
+    drawHorizontal(svg, c, rect, parentRect, root, selectedId, opacity, scaleX, scaleY) {
+        const centerY = rect.top + rect.height / 2;
+        const hasStart = Boolean(c.startToStart || c.startToEnd);
+        const hasEnd = Boolean(c.endToStart || c.endToEnd);
+
+        let isAlignment = false;
         if (c.startToStart && c.endToEnd) {
-            t1 = this._extractId(c.startToStart);
-            t2 = this._extractId(c.endToEnd);
+            const t1 = this._extractId(c.startToStart);
+            const t2 = this._extractId(c.endToEnd);
             if (t1 === t2 && t1 !== 'parent') isAlignment = true;
         }
 
         const isMatchConstraint = (c.widthMode === '0dp' || c.widthMode === 'match_constraint');
-        
-        // Logic: Opposing constraints AND NOT 0dp AND NOT Alignment -> Spring
         const useSpring = hasStart && hasEnd && !isMatchConstraint && !c.inHorizontalChain && !isAlignment;
-        
         const type = c.inHorizontalChain ? 'chain' : (useSpring ? 'spring' : 'straight');
 
-        // Draw Lines
-        const processConstraint = (attr, sourceEdge, targetEdge) => {
+        const processConstraint = (attr, edgeKey, sourceEdge, targetEdge) => {
             if (!attr) return;
             const targetId = this._extractId(attr);
             if (selectedId && c.id !== selectedId && targetId !== selectedId) return;
 
+            const laneOffset = this._getLaneOffset('h', c.id, edgeKey, targetId);
+            const y1 = centerY + laneOffset;
             let anchorX, targetY;
 
             if (targetId === 'parent') {
-                const parentW = root.offsetWidth;
-                anchorX = (targetEdge === 'right') ? parentW : 0;
-                targetY = centerY;
+                anchorX = (targetEdge === 'right') ? parentRect.right : parentRect.left;
+                targetY = y1;
             } else {
                 const targetData = this._getConstraintData(targetId);
                 if (targetData && (targetData.isGuideline || targetData.isBarrier)) {
-                    anchorX = (targetData.isGuideline && targetData.guideX !== null) ? targetData.guideX : targetData.x;
-                    targetY = centerY;
+                    const guideX = (targetData.isGuideline && targetData.guideX !== null) ? targetData.guideX : targetData.x;
+                    anchorX = parentRect.left + guideX;
+                    targetY = y1;
                 } else {
                     const targetRect = this.geometry.getTargetRect(attr, root, scaleX, scaleY);
                     if (!targetRect) return;
                     anchorX = (targetEdge === 'right') ? targetRect.right : targetRect.left;
-                    targetY = targetRect.top + targetRect.height / 2;
+                    targetY = (targetRect.top + targetRect.height / 2) + laneOffset;
                 }
             }
-            
+
             const startX = (sourceEdge === 'right') ? rect.right : rect.left;
-            this._drawConstraintLine(svg, startX, centerY, anchorX, targetY, type, c.id, targetId, opacity, 'horizontal', sourceEdge, selectedId);
+            this._drawConstraintLine(svg, startX, y1, anchorX, targetY, type, c.id, targetId, opacity, 'horizontal', sourceEdge, selectedId);
         };
 
-        if (c.startToStart) processConstraint(c.startToStart, 'left', 'left');
-        if (c.startToEnd) processConstraint(c.startToEnd, 'left', 'right');
-        if (c.endToStart) processConstraint(c.endToStart, 'right', 'left');
-        if (c.endToEnd) processConstraint(c.endToEnd, 'right', 'right');
+        if (c.startToStart) processConstraint(c.startToStart, 'startToStart', 'left', 'left');
+        if (c.startToEnd) processConstraint(c.startToEnd, 'startToEnd', 'left', 'right');
+        if (c.endToStart) processConstraint(c.endToStart, 'endToStart', 'right', 'left');
+        if (c.endToEnd) processConstraint(c.endToEnd, 'endToEnd', 'right', 'right');
 
-        // 🔥 Draw Bias Text (Added Feature)
-        if (useSpring && c.horizontalBias !== 0.5 && c.id === selectedId) {
-            // Position above the view
-            const biasX = rect.left + (rect.width * c.horizontalBias);
-            this._drawBiasText(svg, biasX, rect.top - 15, c.horizontalBias);
+        const liveH = this._liveBias && this._liveBias.id === c.id && Number.isFinite(this._liveBias.hBias)
+            ? this._liveBias.hBias : null;
+        const hBias = liveH !== null ? liveH : c.horizontalBias;
+        if (useSpring && (liveH !== null || (c.horizontalBias !== 0.5 && c.id === selectedId))) {
+            const biasX = rect.left + rect.width * hBias;
+            this._drawBiasText(svg, biasX, rect.top - 15, hBias);
         }
     }
 
-    /**
-    * Draw vertical constraints & Bias Text
-    */
-    drawVertical(svg, c, rect, root, selectedId, opacity, scaleX, scaleY) {
+    drawVertical(svg, c, rect, parentRect, root, selectedId, opacity, scaleX, scaleY) {
         const centerX = rect.left + rect.width / 2;
-        
-        const hasTop = c.topToTop || c.topToBottom;
-        const hasBottom = c.bottomToTop || c.bottomToBottom;
-        
-        // ALIGNMENT CHECK
-        let isAlignment = false;
-        let t1 = null, t2 = null;
+        const hasTop = Boolean(c.topToTop || c.topToBottom);
+        const hasBottom = Boolean(c.bottomToTop || c.bottomToBottom);
 
+        let isAlignment = false;
         if (c.topToTop && c.bottomToBottom) {
-            t1 = this._extractId(c.topToTop);
-            t2 = this._extractId(c.bottomToBottom);
+            const t1 = this._extractId(c.topToTop);
+            const t2 = this._extractId(c.bottomToBottom);
             if (t1 === t2 && t1 !== 'parent') isAlignment = true;
         }
 
         const isMatchConstraint = (c.heightMode === '0dp' || c.heightMode === 'match_constraint');
-        
-        // Logic: Opposing constraints AND NOT 0dp AND NOT Alignment -> Spring
         const useSpring = hasTop && hasBottom && !isMatchConstraint && !c.inVerticalChain && !isAlignment;
-        
         const type = c.inVerticalChain ? 'chain' : (useSpring ? 'spring' : 'straight');
 
-        // Draw Lines
-        const processConstraint = (attr, sourceEdge, targetEdge) => {
+        const processConstraint = (attr, edgeKey, sourceEdge, targetEdge) => {
             if (!attr) return;
             const targetId = this._extractId(attr);
             if (selectedId && c.id !== selectedId && targetId !== selectedId) return;
 
+            const laneOffset = this._getLaneOffset('v', c.id, edgeKey, targetId);
+            const x1 = centerX + laneOffset;
             let anchorY, targetX;
 
             if (targetId === 'parent') {
-                const parentH = root.offsetHeight;
-                anchorY = (targetEdge === 'bottom') ? parentH : 0;
-                targetX = centerX;
+                anchorY = (targetEdge === 'bottom') ? parentRect.bottom : parentRect.top;
+                targetX = x1;
             } else {
                 const targetData = this._getConstraintData(targetId);
                 if (targetData && (targetData.isGuideline || targetData.isBarrier)) {
-                    anchorY = (targetData.isGuideline && targetData.guideY !== null) ? targetData.guideY : targetData.y;
-                    targetX = centerX;
+                    const guideY = (targetData.isGuideline && targetData.guideY !== null) ? targetData.guideY : targetData.y;
+                    anchorY = parentRect.top + guideY;
+                    targetX = x1;
                 } else {
                     const targetRect = this.geometry.getTargetRect(attr, root, scaleX, scaleY);
                     if (!targetRect) return;
                     anchorY = (targetEdge === 'bottom') ? targetRect.bottom : targetRect.top;
-                    targetX = targetRect.left + targetRect.width / 2;
+                    targetX = (targetRect.left + targetRect.width / 2) + laneOffset;
                 }
             }
 
             const startY = (sourceEdge === 'bottom') ? rect.bottom : rect.top;
-            this._drawConstraintLine(svg, centerX, startY, targetX, anchorY, type, c.id, targetId, opacity, 'vertical', sourceEdge, selectedId);
+            this._drawConstraintLine(svg, x1, startY, targetX, anchorY, type, c.id, targetId, opacity, 'vertical', sourceEdge, selectedId);
         };
 
-        if (c.topToTop) processConstraint(c.topToTop, 'top', 'top');
-        if (c.topToBottom) processConstraint(c.topToBottom, 'top', 'bottom');
-        if (c.bottomToTop) processConstraint(c.bottomToTop, 'bottom', 'top');
-        if (c.bottomToBottom) processConstraint(c.bottomToBottom, 'bottom', 'bottom');
+        if (c.topToTop) processConstraint(c.topToTop, 'topToTop', 'top', 'top');
+        if (c.topToBottom) processConstraint(c.topToBottom, 'topToBottom', 'top', 'bottom');
+        if (c.bottomToTop) processConstraint(c.bottomToTop, 'bottomToTop', 'bottom', 'top');
+        if (c.bottomToBottom) processConstraint(c.bottomToBottom, 'bottomToBottom', 'bottom', 'bottom');
 
-        // Baseline logic
         if (c.baselineToBaseline) {
             const targetRect = this.geometry.getTargetRect(c.baselineToBaseline, root, scaleX, scaleY);
             const targetId = this._extractId(c.baselineToBaseline);
             const targetData = this._getConstraintData(targetId);
             if (targetData && targetRect) {
-                const sourceBaseY = rect.top + c.baseline;
-                const targetBaseY = targetRect.top + targetData.baseline;
+                const sourceBaseY = rect.top + (c.baseline || 0);
+                const targetBaseY = targetRect.top + (targetData.baseline || 0);
                 const color = this.colors.getBaselineColor(c.id === selectedId);
-                
-                const path = this.svgManager.createPath(
+                svg.appendChild(this.svgManager.createPath(
                     `M ${rect.left} ${sourceBaseY} L ${targetRect.left} ${targetBaseY}`,
                     color, '1.5', 'none', opacity
-                );
-                svg.appendChild(path);
+                ));
             }
         }
 
-        // 🔥 Draw Bias Text (Added Feature)
-        if (useSpring && c.verticalBias !== 0.5 && c.id === selectedId) {
-            // Position to the right of the view
-            const biasY = rect.top + (rect.height * c.verticalBias);
-            this._drawBiasText(svg, rect.right + 25, biasY, c.verticalBias);
+        const liveV = this._liveBias && this._liveBias.id === c.id && Number.isFinite(this._liveBias.vBias)
+            ? this._liveBias.vBias : null;
+        const vBias = liveV !== null ? liveV : c.verticalBias;
+        if (useSpring && (liveV !== null || (c.verticalBias !== 0.5 && c.id === selectedId))) {
+            const biasY = rect.top + rect.height * vBias;
+            this._drawBiasText(svg, rect.right + 25, biasY, vBias);
         }
     }
 
-    /**
-    * Draw circular constraint
-    */
-    drawCircular(svg, c, rect, root, opacity, scaleX, scaleY) {
+    drawCircular(svg, c, rect, parentRect, root, selectedId, opacity, scaleX, scaleY) {
         const targetId = this._extractId(c.circleTo);
-        let targetRect;
-        
-        if (targetId === 'parent') {
-            targetRect = { left: 0, top: 0, width: root.offsetWidth, height: root.offsetHeight };
-        } else {
-            targetRect = this.geometry.getTargetRect(c.circleTo, root, scaleX, scaleY);
-        }
-
+        const targetRect = targetId === 'parent'
+            ? parentRect
+            : this.geometry.getTargetRect(c.circleTo, root, scaleX, scaleY);
         if (!targetRect) return;
 
         const sourceCx = rect.left + rect.width / 2;
         const sourceCy = rect.top + rect.height / 2;
-        
         const targetCx = targetRect.left + targetRect.width / 2;
         const targetCy = targetRect.top + targetRect.height / 2;
+        const color = this.colors.getCircularColor(c.id === selectedId);
 
-        const color = this.colors.getCircularColor(c.id === this.selectedId);
-
-        // Line
-        const linePath = this.svgManager.createPath(
+        svg.appendChild(this.svgManager.createPath(
             `M ${targetCx} ${targetCy} L ${sourceCx} ${sourceCy}`,
             color, '1.5', 'none', opacity
-        );
-        svg.appendChild(linePath);
-
-        // Center circle
-        const circle = this.svgManager.createCircle(targetCx, targetCy, 3, color, null, null, opacity);
-        svg.appendChild(circle);
-
-        // Arrow
+        ));
+        svg.appendChild(this.svgManager.createCircle(targetCx, targetCy, 3, color, null, null, opacity));
         this._drawArrow(svg, sourceCx, sourceCy, targetCx, targetCy, color, opacity);
     }
 
-    /**
-    * Draw constraint line (main logic)
-    */
     _drawConstraintLine(svg, x1, y1, x2, y2, type, sourceId, targetId, opacity, orientation, sourceEdge, selectedId) {
-        const isSelected = (sourceId === selectedId);
+        const isSelected = (sourceId === selectedId || targetId === selectedId);
         const finalOpacity = isSelected ? 1.0 : opacity;
-        const color = this.colors.getConstraintColor(isSelected);
+        const color = this.colors.getConstraintColor(sourceId === selectedId);
 
         const length = this.geometry.getDistance(x1, y1, x2, y2);
         if (length < 2) return;
 
-        // Chain handling with link symbols
         if (type === 'chain') {
-            this._drawChainConnection(svg, x1, y1, x2, y2, color, finalOpacity, orientation);
+            this._drawChainConnection(svg, x1, y1, x2, y2, color, finalOpacity);
             return;
         }
 
-        // Determine path type
-        const isAngled = Math.abs(x2 - x1) > 10 && Math.abs(y2 - y1) > 10;
-        const shouldUseElbow = (type === 'straight' && this.geometry.shouldUseElbow(x1, y1, x2, y2));
-        const isSameAxis = (orientation === 'vertical' && Math.abs(y1 - y2) < 10) || 
-                          (orientation === 'horizontal' && Math.abs(x1 - x2) < 10);
+        const dx = Math.abs(x2 - x1);
+        const dy = Math.abs(y2 - y1);
+        const isSameAxis = (orientation === 'vertical' && dy < 10) ||
+                           (orientation === 'horizontal' && dx < 10);
         const shouldUseDetour = isSameAxis && length > this.config.DETOUR_MIN_LENGTH;
+        const shouldUseCurve = (type === 'straight' && !shouldUseDetour && dx > 6 && dy > 6);
 
-        // Calculate arrow angle
-        const arrowAngle = this._calculateArrowAngle(x1, y1, x2, y2, sourceEdge, orientation, shouldUseDetour, shouldUseElbow);
-
-        // Draw arrow
+        const arrowAngle = this._calculateArrowAngle(x1, y1, x2, y2, sourceEdge, orientation, shouldUseDetour, shouldUseCurve);
         this._drawArrowWithAngle(svg, x2, y2, arrowAngle, color, finalOpacity);
 
-        // Calculate end point
         const arrowBackOff = 5;
         const endX = x2 - arrowBackOff * Math.cos(arrowAngle);
         const endY = y2 - arrowBackOff * Math.sin(arrowAngle);
 
-        // Generate path
         let d = '';
         if (type === 'spring' && length >= this.config.SPRING_MIN_LENGTH) {
             d = this.pathGen.spring(x1, y1, endX, endY);
         } else if (shouldUseDetour) {
             d = this._generateDetourPath(x1, y1, endX, endY, sourceEdge);
-        } else if (shouldUseElbow) {
-            d = this.pathGen.elbow(x1, y1, endX, endY);
+        } else if (shouldUseCurve) {
+            d = this.pathGen.smoothCurve(x1, y1, endX, endY, orientation);
         } else {
-            const gap = 3;
+            const gap = 2;
             const startX = x1 + gap * Math.cos(arrowAngle);
             const startY = y1 + gap * Math.sin(arrowAngle);
             d = `M ${startX} ${startY} L ${endX} ${endY}`;
         }
 
-        // Draw path
-        const path = this.svgManager.createPath(d, color, isSelected ? '1.8' : '1.2', 'none', finalOpacity);
-        svg.appendChild(path);
+        svg.appendChild(this.svgManager.createPath(d, color, sourceId === selectedId ? '1.8' : '1.25', 'none', finalOpacity));
     }
 
     /**
-     * 🔥 Draws the bias text (e.g., "30%") with a small background
+     * Perfectly centered, Shadow-DOM-safe chain link connector.
+     * Every link sits symmetrically on y=0 along the segment centerline (never shifted aside).
      */
+    _drawChainConnection(svg, x1, y1, x2, y2, color, opacity) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const distance = Math.hypot(dx, dy);
+        if (distance < 4) return;
+        const angleDeg = Math.atan2(dy, dx) * 180 / Math.PI;
+
+        const group = this.svgManager.createElement('g', {
+            transform: `translate(${x1}, ${y1}) rotate(${angleDeg})`,
+            opacity: opacity.toString(),
+        });
+
+        // Subtle centerline stem tying widget edges together seamlessly
+        group.appendChild(this.svgManager.createElement('line', {
+            x1: '0', y1: '0', x2: distance.toString(), y2: '0',
+            stroke: color, 'stroke-width': '1', 'stroke-opacity': '0.5',
+        }));
+
+        const positions = PathGenerator.computeCenteredChainOffsets(distance, this.config.CHAIN_LINK_STEP);
+        const linkW = 9;
+        const linkH = 4.8;
+        positions.forEach((cx) => {
+            group.appendChild(this.svgManager.createElement('rect', {
+                x: (cx - linkW / 2).toFixed(2),
+                y: (-linkH / 2).toFixed(2),
+                width: linkW.toString(),
+                height: linkH.toString(),
+                rx: (linkH / 2).toString(),
+                fill: 'rgba(15, 23, 42, 0.55)',
+                stroke: color,
+                'stroke-width': '1.25',
+            }));
+        });
+
+        // Anchor dots at both ends (dead-center on each edge!)
+        group.appendChild(this.svgManager.createCircle(0, 0, 2, color, null, null, 1));
+        group.appendChild(this.svgManager.createCircle(distance, 0, 2, color, null, null, 1));
+
+        svg.appendChild(group);
+    }
+
     _drawBiasText(svg, x, y, bias) {
         const percent = Math.round(bias * 100) + '%';
-        
-        // Background Group
-        const group = this.svgManager.createElement('g', { opacity: '0.9' });
-
-        // Background Rect (Black pill)
-        const bg = this.svgManager.createElement('rect', {
+        const group = this.svgManager.createElement('g', { opacity: '0.92' });
+        group.appendChild(this.svgManager.createElement('rect', {
             x: x - 14, y: y - 8,
             width: 28, height: 16,
             fill: '#000000',
             rx: 4,
             stroke: '#555',
-            'stroke-width': '1'
-        });
-
-        // Text
+            'stroke-width': '1',
+        }));
         const text = this.svgManager.createElement('text', {
-            x: x, y: y,
+            x, y,
             fill: '#FFFFFF',
             'font-size': '10',
             'font-family': 'monospace',
             'text-anchor': 'middle',
             'alignment-baseline': 'middle',
-            'dy': '1' // subtle vertical centering fix
+            dy: '1',
         });
         text.textContent = percent;
-
-        group.appendChild(bg);
         group.appendChild(text);
         svg.appendChild(group);
     }
 
-    /**
-    * Calculate arrow angle
-    */
-    _calculateArrowAngle(x1, y1, x2, y2, sourceEdge, orientation, isDetour, isElbow) {
+    _calculateArrowAngle(x1, y1, x2, y2, sourceEdge, orientation, isDetour, isCurve) {
         if (isDetour) {
             if (sourceEdge === 'top') return Math.PI / 2;
             if (sourceEdge === 'bottom') return -Math.PI / 2;
             if (sourceEdge === 'left') return 0;
             if (sourceEdge === 'right') return Math.PI;
-            
-            return (orientation === 'horizontal') ? 
-                ((x2 > x1) ? 0 : Math.PI) : 
-                ((y2 > y1) ? Math.PI / 2 : -Math.PI / 2);
+            return orientation === 'horizontal'
+                ? (x2 > x1 ? 0 : Math.PI)
+                : (y2 > y1 ? Math.PI / 2 : -Math.PI / 2);
         }
-        
-        if (isElbow) {
-            return (orientation === 'horizontal') ? 
-                ((x2 > x1) ? 0 : Math.PI) : 
-                ((y2 > y1) ? Math.PI / 2 : -Math.PI / 2);
+        // Smooth Bézier exits & arrives strictly along the primary axis
+        if (isCurve) {
+            return orientation === 'horizontal'
+                ? (x2 >= x1 ? 0 : Math.PI)
+                : (y2 >= y1 ? Math.PI / 2 : -Math.PI / 2);
         }
-        
         return Math.atan2(y2 - y1, x2 - x1);
     }
 
-    /**
-    * Generate detour (U-turn) path
-    */
     _generateDetourPath(x1, y1, x2, y2, edge) {
         const offset = this.config.DETOUR_OFFSET;
-        
+        const r = 6;
         if (edge === 'top') {
-            const midY = y1 - offset;
-            return `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
-        } 
-        else if (edge === 'bottom') {
-            const midY = y1 + offset;
-            return `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
-        } 
-        else if (edge === 'left') {
-            const midX = x1 - offset;
-            return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
-        } 
-        else if (edge === 'right') {
-            const midX = x1 + offset;
-            return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
+            const midY = Math.min(y1, y2) - offset;
+            return `M ${x1} ${y1} L ${x1} ${midY + r} Q ${x1} ${midY} ${x1 + (x2 >= x1 ? r : -r)} ${midY} L ${x2 - (x2 >= x1 ? r : -r)} ${midY} Q ${x2} ${midY} ${x2} ${midY + r} L ${x2} ${y2}`;
         }
-        
+        if (edge === 'bottom') {
+            const midY = Math.max(y1, y2) + offset;
+            return `M ${x1} ${y1} L ${x1} ${midY - r} Q ${x1} ${midY} ${x1 + (x2 >= x1 ? r : -r)} ${midY} L ${x2 - (x2 >= x1 ? r : -r)} ${midY} Q ${x2} ${midY} ${x2} ${midY - r} L ${x2} ${y2}`;
+        }
+        if (edge === 'left') {
+            const midX = Math.min(x1, x2) - offset;
+            return `M ${x1} ${y1} L ${midX + r} ${y1} Q ${midX} ${y1} ${midX} ${y1 + (y2 >= y1 ? r : -r)} L ${midX} ${y2 - (y2 >= y1 ? r : -r)} Q ${midX} ${y2} ${midX + r} ${y2} L ${x2} ${y2}`;
+        }
+        if (edge === 'right') {
+            const midX = Math.max(x1, x2) + offset;
+            return `M ${x1} ${y1} L ${midX - r} ${y1} Q ${midX} ${y1} ${midX} ${y1 + (y2 >= y1 ? r : -r)} L ${midX} ${y2 - (y2 >= y1 ? r : -r)} Q ${midX} ${y2} ${midX - r} ${y2} L ${x2} ${y2}`;
+        }
         return `M ${x1} ${y1} L ${x2} ${y2}`;
     }
 
-    /**
-    * Draw chain connection with link symbols
-    */
-    _drawChainConnection(svg, x1, y1, x2, y2, color, opacity, orientation) {
-        const dx = x2 - x1;
-        const dy = y2 - y1;
-        const distance = Math.hypot(dx, dy);
-        const angleDeg = Math.atan2(dy, dx) * 180 / Math.PI;
-
-        const linkSize = this.config.CHAIN_LINK_SIZE;
-        const linkStep = this.config.CHAIN_LINK_STEP;
-        const linkId = "chainLinkSymbol";
-
-        // Create symbol if not exists
-        if (!document.getElementById(linkId)) {
-            const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-            const symbol = document.createElementNS("http://www.w3.org/2000/svg", "symbol");
-
-            symbol.setAttribute("id", linkId);
-            symbol.setAttribute("viewBox", "0 0 24 24");
-
-            const paths = [
-                "M3 3c-1.108 0-2 .892-2 2v4c0 1.108.892 2 2 2h3c1.108 0 2-.892 2-2V5c0-1.108-.892-2-2-2zm0 1h3c.554 0 1 .446 1 1v4c0 .554-.446 1-1 1H3c-.554 0-1-.446-1-1V5c0-.554.446-1 1-1z",
-                "M3 13c-1.108 0-2 .892-2 2v4c0 1.108.892 2 2 2h3c1.108 0 2-.892 2-2v-4c0-1.108-.892-2-2-2zm0 1h3c.554 0 1 .446 1 1v4c0 .554-.446 1-1 1H3c-.554 0-1-.446-1-1v-4c0-.554.446-1 1-1z"
-            ];
-
-            paths.forEach(d => {
-                const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-                p.setAttribute("d", d);
-                p.setAttribute("fill", color);
-                symbol.appendChild(p);
-            });
-
-            defs.appendChild(symbol);
-            svg.appendChild(defs);
-        }
-
-        // Create group and add links
-        const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
-        group.setAttribute("transform", `translate(${x1}, ${y1}) rotate(${angleDeg})`);
-        group.setAttribute("opacity", opacity);
-
-        const count = Math.floor(distance / linkStep);
-
-        for (let i = 0; i < count; i++) {
-            const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-            use.setAttributeNS("http://www.w3.org/1999/xlink", "href", `#${linkId}`);
-            use.setAttribute("x", i * linkStep);
-            use.setAttribute("y", -linkSize / 2);
-            use.setAttribute("width", linkSize);
-            use.setAttribute("height", linkSize);
-            use.setAttribute("transform", `rotate(-90 ${i * linkStep + linkSize / 2} 0)`);
-            group.appendChild(use);
-        }
-
-        svg.appendChild(group);
-    }
-
-    /**
-    * Draw arrow head
-    */
     _drawArrow(svg, tipX, tipY, tailX, tailY, color, opacity) {
         const arrowPath = this.pathGen.generateArrowHead(tipX, tipY, tailX, tailY);
-        const arrow = this.svgManager.createElement('path', {
+        svg.appendChild(this.svgManager.createElement('path', {
             d: arrowPath,
             stroke: color,
             'stroke-width': '1.5',
             fill: 'none',
             'stroke-linecap': 'round',
             'stroke-linejoin': 'round',
-            opacity: opacity.toString()
-        });
-        svg.appendChild(arrow);
+            opacity: opacity.toString(),
+        }));
     }
 
-    /**
-    * Draw arrow with specific angle
-    */
     _drawArrowWithAngle(svg, tipX, tipY, angle, color, opacity) {
         const size = 5;
         const x1 = tipX - size * Math.cos(angle - Math.PI / 6);
         const y1 = tipY - size * Math.sin(angle - Math.PI / 6);
         const x2 = tipX - size * Math.cos(angle + Math.PI / 6);
         const y2 = tipY - size * Math.sin(angle + Math.PI / 6);
-
-        const arrowPath = `M ${x1} ${y1} L ${tipX} ${tipY} L ${x2} ${y2}`;
-        const arrow = this.svgManager.createElement('path', {
-            d: arrowPath,
+        svg.appendChild(this.svgManager.createElement('path', {
+            d: `M ${x1} ${y1} L ${tipX} ${tipY} L ${x2} ${y2}`,
             stroke: color,
             'stroke-width': '1.5',
             fill: 'none',
             'stroke-linecap': 'round',
             'stroke-linejoin': 'round',
-            opacity: opacity.toString()
-        });
-        svg.appendChild(arrow);
+            opacity: opacity.toString(),
+        }));
     }
 
-    /**
-    * Set constraint data reference
-    */
     setConstraintData(constraintData) {
         this.constraintData = constraintData;
     }
 
-    /**
-    * Extract ID
-    */
     _extractId(attr) {
         return attr ? attr.replace(/@\+?id\//, '') : null;
     }
 
-    /**
-    * Get constraint data
-    */
     _getConstraintData(id) {
         return this.constraintData ? this.constraintData.get(id) : null;
     }

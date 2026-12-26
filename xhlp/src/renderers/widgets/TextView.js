@@ -130,17 +130,18 @@ export class TextView extends BaseView {
         const textAlignment = get('textAlignment');
         
         let align = 'left';
+        const isExactCenter = /\bcenter\b/.test(gravity);
         if (textAlignment) {
             if (textAlignment.includes('center')) align = 'center';
             else if (textAlignment.includes('textEnd') || textAlignment.includes('viewEnd')) align = 'right';
         } else if (gravity) {
-            if (gravity.includes('center_horizontal') || gravity.includes('center')) align = 'center';
+            if (gravity.includes('center_horizontal') || isExactCenter) align = 'center';
             else if (gravity.includes('end') || gravity.includes('right')) align = 'right';
         }
         css += `text-align: ${align}; `;
 
         // ✅ Vertical Gravity
-        if (gravity.includes('center_vertical') || gravity.includes('center')) {
+        if (gravity.includes('center_vertical') || isExactCenter) {
             css += `justify-content: center; `;
         } else if (gravity.includes('bottom')) {
             css += `justify-content: flex-end; `;

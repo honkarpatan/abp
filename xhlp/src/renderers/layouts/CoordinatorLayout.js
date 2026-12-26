@@ -1,5 +1,5 @@
 import { ViewGroup } from '../widgets/ViewGroup.js';
-import { getAttr, patchRootElement } from '../../utils/htmlUtils.js';
+import { cleanId, escapeAttr, getAttr, patchRootElement } from '../../utils/htmlUtils.js';
 
 export class CoordinatorLayout extends ViewGroup {
     constructor(resolver) {
@@ -179,8 +179,11 @@ export class CoordinatorLayout extends ViewGroup {
             return html;
         }));
 
+        const viewId = cleanId(getAttr(attr, 'id'));
+        const idAttr = viewId ? `id="${escapeAttr(viewId)}"` : '';
+
         return `
-            <div class="android-view view-group coordinator-layout" data-appbar-height="${appBarHeight}" data-collapsed-height="${collapsedHeight}" data-collapse-enabled="${enableCollapseBehavior ? 'true' : 'false'}" style="${baseStyle} width: 100%; height: 100%; overflow: hidden;">
+            <div ${idAttr} class="android-view view-group coordinator-layout" data-appbar-height="${appBarHeight}" data-collapsed-height="${collapsedHeight}" data-collapse-enabled="${enableCollapseBehavior ? 'true' : 'false'}" style="${baseStyle} width: 100%; height: 100%; overflow: hidden;">
                 ${childrenHtmlArray.join('')}
             </div>
         `;

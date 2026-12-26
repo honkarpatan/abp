@@ -28,24 +28,36 @@ export class ConstraintLayout extends BaseView {
             .replace(/border-width[^;]+;/g, '')
             .replace(/border-style[^;]+;/g, '')
             .replace(/border-color[^;]+;/g, '')
-            .replace(/margin[^;]+;/g, '')
             .replace(/height:[^;]+;/g, '')
-            .replace(/width:[^;]+;/g, ''); 
-
-        const w = width || (typeof window !== 'undefined' ? window.innerWidth : 360);
-        const h = height || (typeof window !== 'undefined' ? window.innerHeight : 640);
-
-        LogManager.v(TAG, `Solver bounds: ${w}x${h}`);
+            .replace(/width:[^;]+;/g, '');
 
         const getAttr = (name) => attr[name] || attr[`android:${name}`] || attr[`app:${name}`];
+        const wAttr = getAttr('layout_width');
         const hAttr = getAttr('layout_height');
         const isWrapContentH = hAttr === 'wrap_content';
 
+        let w = width || (typeof window !== 'undefined' ? window.innerWidth : 360);
+        let h = height || (typeof window !== 'undefined' ? window.innerHeight : 640);
+        const isFixedW = wAttr && wAttr !== 'match_parent' && wAttr !== 'wrap_content' && wAttr !== '0dp' && wAttr !== '0px' && wAttr !== '0';
+        const isFixedH = hAttr && hAttr !== 'match_parent' && hAttr !== 'wrap_content' && hAttr !== '0dp' && hAttr !== '0px' && hAttr !== '0';
+        if (isFixedW) {
+            const pw = this.parsePx(wAttr);
+            if (pw > 0) w = pw;
+        }
+        if (isFixedH) {
+            const ph = this.parsePx(hAttr);
+            if (ph > 0) h = ph;
+        }
+
+        LogManager.v(TAG, `Solver bounds: ${w}x${h}`);
+
         const p = getAttr('padding');
-        const pl = this.parsePx(getAttr('paddingLeft') || getAttr('paddingStart') || p);
-        const pt = this.parsePx(getAttr('paddingTop') || p);
-        const pr = this.parsePx(getAttr('paddingRight') || getAttr('paddingEnd') || p);
-        const pb = this.parsePx(getAttr('paddingBottom') || p);
+        const pH = getAttr('paddingHorizontal');
+        const pV = getAttr('paddingVertical');
+        const pl = this.parsePx(getAttr('paddingLeft') || getAttr('paddingStart') || pH || p);
+        const pt = this.parsePx(getAttr('paddingTop') || pV || p);
+        const pr = this.parsePx(getAttr('paddingRight') || getAttr('paddingEnd') || pH || p);
+        const pb = this.parsePx(getAttr('paddingBottom') || pV || p);
         
         const padding = { left: pl, top: pt, right: pr, bottom: pb };
 
@@ -138,12 +150,9 @@ export class ConstraintLayout extends BaseView {
         });
         
         const direction = attr['android:layoutDirection'] || attr['layoutDirection'];
-        
-        if (direction === 'rtl') {
-            this.solver.isRTL = true;
+        this.solver.isRTL = direction === 'rtl';
+        if (this.solver.isRTL) {
             LogManager.i(TAG, 'Layout Direction set to RTL');
-        } else if (direction === 'ltr') {
-            this.solver.isRTL = false;
         }
 
         LogManager.d(TAG, `Running ConstraintSolver for ${node.children.length} children...`);
@@ -192,6 +201,7 @@ export class ConstraintLayout extends BaseView {
             window.__latestConstraintSolver = this.solver;
         }
 
+        let cssWidth = isFixedW ? `${w}px` : '100%';
         let cssHeight = hAttr === 'match_parent' ? '100%' : `${h}px`;
         if (isWrapContentH) {
             cssHeight = `${this.solver.parentH}px !important`;
@@ -201,7 +211,7 @@ export class ConstraintLayout extends BaseView {
         const layoutStyle = `
             position: relative;
             overflow: hidden; 
-            width: 100%;
+            width: ${cssWidth};
             height: ${cssHeight};
             display: block; 
         `;

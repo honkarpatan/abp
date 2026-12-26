@@ -1,5 +1,6 @@
 import { BaseView } from './BaseView.js';
 import { LogManager } from '../../core/LogManager.js';
+import { cleanId, escapeAttr, getAttr } from '../../utils/htmlUtils.js';
 
 export class HorizontalScrollView extends BaseView {
     
@@ -49,8 +50,11 @@ export class HorizontalScrollView extends BaseView {
             return await renderChildCallback(child, 'HorizontalScrollView', null, innerHeight);
         }));
 
+        const viewId = cleanId(getAttr(attr, 'id'));
+        const idAttr = viewId ? `id="${escapeAttr(viewId)}"` : '';
+
         return `
-            <div class="android-view horizontal-scroll-view" style="${baseStyle} ${layoutStyle}">
+            <div ${idAttr} class="android-view horizontal-scroll-view" style="${baseStyle} ${layoutStyle}">
                 ${childrenHtmlArray.join('')}
             </div>
         `;

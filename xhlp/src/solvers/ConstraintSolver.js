@@ -85,10 +85,11 @@ export class ConstraintSolver {
         });
 
         this.applyDimensionRatios(children);
+        this._breakCircularConstraints(children);
         this.chainSolver.detectChains(children);
         this._runSolverLoop(children, isWrapContentHeight);
 
-        // 🔥 FIX: Sanitize & Error Logging for NaN
+        // Sanitize & Error Logging for NaN
         this.nodeMap.forEach((state, id) => {
             if (isNaN(state.x) || isNaN(state.y) || isNaN(state.w) || isNaN(state.h)) {
                 LogManager.e(this.TAG, `View ${id} has invalid dimensions (NaN). Resetting to 0.`);
@@ -98,6 +99,20 @@ export class ConstraintSolver {
                 state.h = Math.max(0, isNaN(state.h) ? 0 : state.h);
             }
         });
+
+        // Wrap-content height calculation: measure bottom-most visible child + its marginBottom + parent paddingBottom
+        if (isWrapContentHeight) {
+            let maxBottom = this.padding.top;
+            this.nodeMap.forEach((state) => {
+                if (state.isGuideline || state.isGone) return;
+                const t = state.node.type.split('.').pop();
+                if (t === 'Barrier' || t === 'Group' || t === 'Layer') return;
+                const mb = this.helper.parsePx(this.helper.getAttr(state.node.attributes, 'layout_marginBottom')) || 0;
+                const bottom = state.y + state.h + mb;
+                if (bottom > maxBottom) maxBottom = bottom;
+            });
+            this.parentH = Math.max(0, Math.ceil(maxBottom + this.padding.bottom));
+        }
 
         // Phase 5: Generate Results
         const resultStyles = new Map();
@@ -114,7 +129,7 @@ export class ConstraintSolver {
                 width: ${isGuide ? 0 : finalW}px !important;
                 height: ${isGuide ? 0 : finalH}px !important;
                 margin: 0 !important;
-                display: ${(isGuide || isGone) ? 'none' : 'flex'};
+                display: ${(isGuide || isGone) ? 'none !important' : 'flex'};
             `;
             resultStyles.set(id, { css, width: finalW, height: finalH, x: state.x, y: state.y, isGuideline: isGuide });
         });
@@ -123,12 +138,90 @@ export class ConstraintSolver {
         return resultStyles;
     }
 
+    _breakCircularConstraints(children) {
+        const cleanRef = (val) => (val && val !== 'parent' ? String(val).replace(/@\+?id\//, '').trim() : null);
+        const isChainPair = (aAttr, bId, bAttr, aId) => {
+            const aToB = cleanRef(this.helper.getAttr(aAttr, 'layout_constraintEnd_toStartOf')) === bId
+                || cleanRef(this.helper.getAttr(aAttr, 'layout_constraintRight_toLeftOf')) === bId;
+            const bToA = cleanRef(this.helper.getAttr(bAttr, 'layout_constraintStart_toEndOf')) === aId
+                || cleanRef(this.helper.getAttr(bAttr, 'layout_constraintLeft_toRightOf')) === aId;
+            const aToB2 = cleanRef(this.helper.getAttr(aAttr, 'layout_constraintStart_toEndOf')) === bId
+                || cleanRef(this.helper.getAttr(aAttr, 'layout_constraintLeft_toRightOf')) === bId;
+            const bToA2 = cleanRef(this.helper.getAttr(bAttr, 'layout_constraintEnd_toStartOf')) === aId
+                || cleanRef(this.helper.getAttr(bAttr, 'layout_constraintRight_toLeftOf')) === aId;
+            return (aToB && bToA) || (aToB2 && bToA2);
+        };
+        const isVChainPair = (aAttr, bId, bAttr, aId) => {
+            const aToB = cleanRef(this.helper.getAttr(aAttr, 'layout_constraintBottom_toTopOf')) === bId;
+            const bToA = cleanRef(this.helper.getAttr(bAttr, 'layout_constraintTop_toBottomOf')) === aId;
+            const aToB2 = cleanRef(this.helper.getAttr(aAttr, 'layout_constraintTop_toBottomOf')) === bId;
+            const bToA2 = cleanRef(this.helper.getAttr(bAttr, 'layout_constraintBottom_toTopOf')) === aId;
+            return (aToB && bToA) || (aToB2 && bToA2);
+        };
+
+        const hEdges = new Map();
+        const vEdges = new Map();
+        children.forEach((node) => {
+            const id = this.helper.getId(node);
+            if (!id) return;
+            const attr = node.attributes || {};
+            const hs = ['layout_constraintStart_toStartOf', 'layout_constraintStart_toEndOf', 'layout_constraintEnd_toStartOf', 'layout_constraintEnd_toEndOf', 'layout_constraintLeft_toLeftOf', 'layout_constraintLeft_toRightOf', 'layout_constraintRight_toLeftOf', 'layout_constraintRight_toRightOf']
+                .map((k) => cleanRef(this.helper.getAttr(attr, k)))
+                .filter(Boolean);
+            const vs = ['layout_constraintTop_toTopOf', 'layout_constraintTop_toBottomOf', 'layout_constraintBottom_toTopOf', 'layout_constraintBottom_toBottomOf', 'layout_constraintBaseline_toBaselineOf']
+                .map((k) => cleanRef(this.helper.getAttr(attr, k)))
+                .filter(Boolean);
+            hEdges.set(id, hs);
+            vEdges.set(id, vs);
+        });
+
+        const flagCycle = (edgesMap, axis, pairCheck) => {
+            const visiting = new Set();
+            const visited = new Set();
+            const cyclic = new Set();
+            const dfs = (u, prev) => {
+                if (visiting.has(u)) { cyclic.add(u); return true; }
+                if (visited.has(u)) return false;
+                visiting.add(u);
+                const uState = this.nodeMap.get(u);
+                for (const v of edgesMap.get(u) || []) {
+                    if (v === u) { cyclic.add(u); continue; }
+                    const vState = this.nodeMap.get(v);
+                    if (!vState) continue;
+                    if (uState && pairCheck(uState.node.attributes, v, vState.node.attributes, u)) continue;
+                    if (dfs(v, u)) { cyclic.add(u); }
+                }
+                visiting.delete(u);
+                visited.add(u);
+                return false;
+            };
+            for (const id of edgesMap.keys()) {
+                if (!visited.has(id)) dfs(id, null);
+            }
+            cyclic.forEach((id) => {
+                const st = this.nodeMap.get(id);
+                if (!st) return;
+                LogManager.w(this.TAG, `[Lint] Circular ${axis} constraint detected on @+id/${id}. Anchoring to parent.`);
+                if (axis === 'horizontal') {
+                    st.x = this.padding.left;
+                    st.solvedX = true;
+                } else {
+                    st.y = this.padding.top;
+                    st.solvedY = true;
+                }
+            });
+        };
+
+        flagCycle(hEdges, 'horizontal', isChainPair);
+        flagCycle(vEdges, 'vertical', isVChainPair);
+    }
+
     _runSolverLoop(children, isMeasuring) {
         if (!isMeasuring) {
             this.nodeMap.forEach(state => {
                 if (!state.isGuideline && !state.node.type.includes('Barrier')) {
-                    state.solvedY = false;
-                    state.solvedX = false;
+                    state.solvedY = state.solvedY || false;
+                    state.solvedX = state.solvedX || false;
                 }
             });
         }
@@ -184,7 +277,12 @@ export class ConstraintSolver {
                     }
                 }
 
-                if ((node.type.includes('TextView') || node.type.includes('Button')) && state.w > 0 && !state.isGone) {
+                const simpleType = node.type.split('.').pop();
+                if (state.w > 0 && !state.isGone && (
+                    simpleType.includes('TextView') ||
+                    simpleType.includes('Button') ||
+                    ['LinearLayout', 'ConstraintLayout', 'GridLayout', 'RelativeLayout', 'FrameLayout', 'CardView', 'MaterialCardView'].includes(simpleType)
+                )) {
                     const hAttr = this.helper.getAttr(node.attributes, 'layout_height');
                     if (hAttr === 'wrap_content') {
                         state.h = this.estimator.estimateHeight(node, state.w);
@@ -287,10 +385,10 @@ export class ConstraintSolver {
                 let availableW = state.boundW || 0;
                 let availableH = state.boundH || 0;
 
-                if (availableW > 0 && !hasVConstraints) {
+                if (availableW > 0 && (!hasVConstraints || availableH <= 0)) {
                     state.w = availableW;
                     state.h = state.w / ratio;
-                } else {
+                } else if (availableH > 0) {
                     if (availableW / availableH > ratio) {
                         state.h = availableH;
                         state.w = state.h * ratio;
@@ -304,9 +402,9 @@ export class ConstraintSolver {
                     state.y += (availableH - state.h) * vBias;
                 }
             }
-        } else if (wMode === '0dp') {
+        } else if (wMode === '0dp' && state.h > 0) {
             state.w = state.h * ratio;
-        } else if (hMode === '0dp') {
+        } else if (hMode === '0dp' && state.w > 0) {
             state.h = state.w / ratio;
         }
     }

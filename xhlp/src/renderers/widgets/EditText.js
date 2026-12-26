@@ -34,6 +34,9 @@ export class EditText extends TextView {
         const insideTIL = parentType === 'TextInputLayout';
         const minLines = Math.max(1, parseInt(getAttr(attr, 'minLines') || getAttr(attr, 'lines') || '1', 10) || 1);
 
+        const layoutH = getAttr(attr, 'layout_height');
+        const autoMinH = (!insideTIL && (!layoutH || layoutH === 'wrap_content')) ? 'min-height: 44px;' : '';
+
         const fieldStyle = `
             ${baseStyle}
             display: block;
@@ -46,7 +49,7 @@ export class EditText extends TextView {
             font-size: ${fontSize};
             text-align: ${textAlign};
             box-sizing: border-box;
-            ${isMultiLine ? `resize: none; min-height: ${Math.max(48, minLines * 22)}px;` : ''}
+            ${isMultiLine ? `resize: none; min-height: ${Math.max(48, minLines * 22)}px;` : autoMinH}
         `;
 
         const placeholderStyle = `<style>.${uid}::placeholder{color:${hintColor} !important;opacity:1;text-align:${textAlign};}</style>`;

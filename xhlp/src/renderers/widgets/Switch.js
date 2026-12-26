@@ -88,7 +88,9 @@ export class Switch extends TextView {
 
         // 5. Inject Switch into TextView Container
         
-        const flexStyle = `display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: space-between !important;`;
+        const hAttr = get('layout_height');
+        const minH = (!hAttr || hAttr === 'wrap_content') ? 'min-height: 28px;' : '';
+        const flexStyle = `display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: space-between !important; ${minH}`;
         html = patchRootElement(
             html.replace('class="android-view text-view"', 'class="android-view android-switch"'),
             { appendStyle: flexStyle, attrs: { 'data-checked': String(checked) } }

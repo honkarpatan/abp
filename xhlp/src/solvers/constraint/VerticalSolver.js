@@ -102,8 +102,22 @@ export class VerticalSolver {
         // Height & Pos
         const hAttr = this.helper.getAttr(attr, 'layout_height');
         const hasRatio = this.helper.getAttr(attr, 'layout_constraintDimensionRatio');
+        const heightPercent = this.helper.getAttr(attr, 'layout_constraintHeight_percent');
+        const minH = Math.max(
+            this.helper.parsePx(this.helper.getAttr(attr, 'minHeight')) || 0,
+            this.helper.parsePx(this.helper.getAttr(attr, 'layout_constraintHeight_min')) || 0
+        );
+        const rawMaxH = this.helper.parsePx(this.helper.getAttr(attr, 'maxHeight'));
+        const rawCMaxH = this.helper.parsePx(this.helper.getAttr(attr, 'layout_constraintHeight_max'));
+        let maxH = Infinity;
+        if (rawMaxH > 0) maxH = Math.min(maxH, rawMaxH);
+        if (rawCMaxH > 0) maxH = Math.min(maxH, rawCMaxH);
 
-        if (hAttr === '0dp' || hAttr === 'match_constraint') {
+        if (heightPercent && (hAttr === '0dp' || hAttr === 'match_constraint')) {
+            const availParentH = Math.max(0, this.solver.parentH - this.solver.padding.top - this.solver.padding.bottom);
+            state.h = availParentH * parseFloat(heightPercent);
+            LogManager.v(this.TAG, `[Percent] ${id} height set to ${state.h}px (${heightPercent * 100}%)`);
+        } else if (hAttr === '0dp' || hAttr === 'match_constraint') {
             if (!hasRatio && top !== null && bottom !== null) {
                 state.h = Math.max(0, bottom - top - mt - mb);
                 LogManager.v(this.TAG, `[MatchConstraint] Set height of ${id} to ${state.h}px`);
@@ -111,6 +125,10 @@ export class VerticalSolver {
         } else if (hAttr === 'match_parent') {
             state.h = this.solver.parentH - (this.solver.padding.top + this.solver.padding.bottom + mt + mb);
         }
+
+        if (state.h < minH) state.h = minH;
+        if (state.h > maxH) state.h = maxH;
+        state.boundH = state.h;
 
         if (top !== null && bottom !== null) {
             const bias = parseFloat(this.helper.getAttr(attr, 'layout_constraintVertical_bias') || '0.5');

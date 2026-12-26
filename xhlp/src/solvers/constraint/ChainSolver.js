@@ -175,25 +175,25 @@ export class ChainSolver {
         let endAnchor = isHorizontal ? this.solver.parentW : this.solver.parentH;
 
         if (isHorizontal) {
-            const startToStart = this.helper.getAttr(headNode.attributes, 'layout_constraintStart_toStartOf');
-            const startToEnd = this.helper.getAttr(headNode.attributes, 'layout_constraintStart_toEndOf');
+            const startToStart = this.helper.getAttr(headNode.attributes, 'layout_constraintStart_toStartOf') || this.helper.getAttr(headNode.attributes, 'layout_constraintLeft_toLeftOf');
+            const startToEnd = this.helper.getAttr(headNode.attributes, 'layout_constraintStart_toEndOf') || this.helper.getAttr(headNode.attributes, 'layout_constraintLeft_toRightOf');
             
             if (startToStart) {
-                const t = startToStart.replace(/@\+?id\//, '');
+                const t = startToStart.replace(/@\+?id\//, '').trim();
                 startAnchor = (t === 'parent') ? this.solver.padding.left : this.solver.getPos(t, 'left');
             } else if (startToEnd) {
-                const t = startToEnd.replace(/@\+?id\//, '');
+                const t = startToEnd.replace(/@\+?id\//, '').trim();
                 startAnchor = this.solver.getPos(t, 'right');
             }
 
-            const endToEnd = this.helper.getAttr(tailNode.attributes, 'layout_constraintEnd_toEndOf');
-            const endToStart = this.helper.getAttr(tailNode.attributes, 'layout_constraintEnd_toStartOf');
+            const endToEnd = this.helper.getAttr(tailNode.attributes, 'layout_constraintEnd_toEndOf') || this.helper.getAttr(tailNode.attributes, 'layout_constraintRight_toRightOf');
+            const endToStart = this.helper.getAttr(tailNode.attributes, 'layout_constraintEnd_toStartOf') || this.helper.getAttr(tailNode.attributes, 'layout_constraintRight_toLeftOf');
             
             if (endToEnd) {
-                const t = endToEnd.replace(/@\+?id\//, '');
+                const t = endToEnd.replace(/@\+?id\//, '').trim();
                 endAnchor = (t === 'parent') ? (this.solver.parentW - this.solver.padding.right) : this.solver.getPos(t, 'right');
             } else if (endToStart) {
-                const t = endToStart.replace(/@\+?id\//, '');
+                const t = endToStart.replace(/@\+?id\//, '').trim();
                 endAnchor = this.solver.getPos(t, 'left');
             }
         } else {
@@ -220,9 +220,19 @@ export class ChainSolver {
             }
         }
 
+        const getEdgeMargin = (nodeAttr, side) => {
+            const mAll = this.helper.getAttr(nodeAttr, 'layout_margin');
+            const mAxis = this.helper.getAttr(nodeAttr, isHorizontal ? 'layout_marginHorizontal' : 'layout_marginVertical');
+            const primary = this.helper.getAttr(nodeAttr, side);
+            const fallback = isHorizontal
+                ? this.helper.getAttr(nodeAttr, side === 'layout_marginStart' ? 'layout_marginLeft' : 'layout_marginRight')
+                : null;
+            return this.helper.parsePx(primary || fallback || mAxis || mAll) || 0;
+        };
+
         // Apply Head/Tail Margins
-        const headMargin = this.helper.parsePx(this.helper.getAttr(headNode.attributes, isHorizontal ? 'layout_marginStart' : 'layout_marginTop'));
-        const tailMargin = this.helper.parsePx(this.helper.getAttr(tailNode.attributes, isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom'));
+        const headMargin = getEdgeMargin(headNode.attributes, isHorizontal ? 'layout_marginStart' : 'layout_marginTop');
+        const tailMargin = getEdgeMargin(tailNode.attributes, isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom');
         
         startAnchor += headMargin;
         endAnchor -= tailMargin;
@@ -231,8 +241,6 @@ export class ChainSolver {
 
         let totalFixedSize = 0;
         let weightedMembers = [];
-        
-        // 🔥 FIX: Weight Calculation Variables
         let totalWeight = 0;
         let useWeights = false;
 
@@ -240,10 +248,10 @@ export class ChainSolver {
         visibleMembers.forEach((m, i) => {
             let m1 = 0, m2 = 0;
             if (i > 0) {
-                m1 = this.helper.parsePx(this.helper.getAttr(m.node.attributes, isHorizontal ? 'layout_marginStart' : 'layout_marginTop'));
+                m1 = getEdgeMargin(m.node.attributes, isHorizontal ? 'layout_marginStart' : 'layout_marginTop');
             }
             if (i < visibleMembers.length - 1) {
-                m2 = this.helper.parsePx(this.helper.getAttr(m.node.attributes, isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom'));
+                m2 = getEdgeMargin(m.node.attributes, isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom');
             }
 
             const sizeAttr = this.helper.getAttr(m.node.attributes, isHorizontal ? 'layout_width' : 'layout_height');
@@ -312,7 +320,12 @@ export class ChainSolver {
                     gap = spaceForGaps / (visibleMembers.length + 1);
                     currentPos += gap;
                 } else if (style === 'spread_inside') {
-                    gap = spaceForGaps / (visibleMembers.length - 1);
+                    if (visibleMembers.length > 1) {
+                        gap = spaceForGaps / (visibleMembers.length - 1);
+                    } else {
+                        gap = 0;
+                        currentPos += spaceForGaps * bias;
+                    }
                 } else if (style === 'packed') {
                     gap = 0;
                     currentPos += spaceForGaps * bias;
@@ -323,13 +336,14 @@ export class ChainSolver {
         // 5. Apply Final Positions
         visibleMembers.forEach((m, i) => {
             if (i > 0) {
-                currentPos += this.helper.parsePx(this.helper.getAttr(m.node.attributes, isHorizontal ? 'layout_marginStart' : 'layout_marginTop'));
+                currentPos += getEdgeMargin(m.node.attributes, isHorizontal ? 'layout_marginStart' : 'layout_marginTop');
             }
 
             const snappedPos = Math.round(currentPos);
             if (isHorizontal) {
                 m.state.x = snappedPos;
-                m.state.alignment = 'start'; 
+                m.state.alignment = 'start';
+                m.state.solvedX = true;
             } else {
                 m.state.y = snappedPos;
                 m.state.solvedY = true;
@@ -339,10 +353,9 @@ export class ChainSolver {
             currentPos += size;
 
             if (i < visibleMembers.length - 1) {
-                currentPos += this.helper.parsePx(this.helper.getAttr(m.node.attributes, isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom'));
+                currentPos += getEdgeMargin(m.node.attributes, isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom');
             }
 
-            // Gap অ্যাপ্লাই করুন যদি আমরা Flexible Mode এ না থাকি
             if (weightedMembers.length === 0) {
                 if (style === 'spread') currentPos += gap;
                 else if (style === 'spread_inside' && i < visibleMembers.length - 1) currentPos += gap;

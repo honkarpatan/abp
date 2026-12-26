@@ -94,77 +94,90 @@ export class FlowSolver {
             const mt = this.helper.parsePx(this.helper.getAttr(attr, 'layout_marginTop'));
             startY += mt;
 
-            // 3. Determine Constraints
-            const limitX = endX; 
-
-            let currentX = startX;
-            let currentY = startY;
-            let rowMaxH = 0;
-            let flowMaxW = 0;
-            
-            // RTL Direction Logic
+            // 3. Group visible items into rows, then distribute per flow_horizontalStyle + bias
+            const availW = Math.max(0, Math.abs(endX - startX));
+            const hStyleRaw = this.helper.getAttr(attr, 'flow_horizontalStyle');
+            const hStyle = hStyleRaw || (wrapMode === 'chain' ? 'packed' : 'spread');
+            const hBiasRaw = this.helper.getAttr(attr, 'flow_horizontalBias');
+            const hBias = hBiasRaw !== undefined && hBiasRaw !== null && hBiasRaw !== '' ? parseFloat(hBiasRaw) : 0.5;
             const dir = this.solver.isRTL ? -1 : 1;
-            
-            // 🔥 Counter for visible items to handle maxElementsWrap
+
+            const rows = [];
+            let curRow = [];
+            let curRowW = 0;
             let visibleIndex = 0;
-            let rowCount = 1;
 
-            views.forEach((view, index) => {
+            views.forEach((view) => {
                 if (view.isGone) return;
-
+                const nextW = curRow.length === 0 ? view.w : curRowW + hGap + view.w;
                 let shouldWrap = false;
-
-                // 1. Check Wrap Mode (Width overflow)
-                if (wrapMode !== 'none') {
-                    const nextEdge = currentX + (view.w * dir);
-                    const isOverflow = this.solver.isRTL 
-                        ? (nextEdge < limitX) 
-                        : (nextEdge > limitX); 
-                    
-                    if (isOverflow) {
-                        shouldWrap = true;
-                        LogManager.v(this.TAG, `[Wrap] Overflow detected at view ${view.id}. New Row started.`);
-                    }
+                if (wrapMode !== 'none' && curRow.length > 0 && nextW > availW) {
+                    shouldWrap = true;
+                    LogManager.v(this.TAG, `[Wrap] Overflow detected at view ${view.id}. New Row started.`);
                 }
-
-                // 2. 🔥 Check Max Elements Wrap
-                // Wrap if we have placed some items (visibleIndex > 0) AND we hit the limit
-                if (maxElementsWrap > 0 && visibleIndex > 0 && visibleIndex % maxElementsWrap === 0) {
+                if (maxElementsWrap > 0 && curRow.length >= maxElementsWrap) {
                     shouldWrap = true;
                     LogManager.v(this.TAG, `[Wrap] Max elements (${maxElementsWrap}) reached. New Row started.`);
                 }
-
                 if (shouldWrap) {
-                    currentX = startX;
-                    currentY += rowMaxH + vGap;
-                    rowMaxH = 0;
-                    rowCount++;
+                    rows.push(curRow);
+                    curRow = [];
+                    curRowW = 0;
                 }
-
-                // Set Position
-                view.x = this.solver.isRTL ? currentX - view.w : currentX;
-                view.y = currentY;
-                
-                view.solvedX = true;
-                view.solvedY = true;
-
-                // Advance
-                currentX += (view.w + hGap) * dir;
-                rowMaxH = Math.max(rowMaxH, view.h);
-                
-                const widthUsed = Math.abs(currentX - startX);
-                flowMaxW = Math.max(flowMaxW, widthUsed);
-                
+                curRowW = curRow.length === 0 ? view.w : curRowW + hGap + view.w;
+                curRow.push(view);
                 visibleIndex++;
             });
+            if (curRow.length > 0) rows.push(curRow);
 
-            // Update Flow's own state
+            let currentY = startY;
+            let flowMaxW = 0;
+            const isConstrainedWidth = availW > 0;
+
+            rows.forEach((row) => {
+                const sumViewsW = row.reduce((acc, v) => acc + v.w, 0);
+                const rowGapsW = hGap * Math.max(0, row.length - 1);
+                const extra = Math.max(0, availW - sumViewsW - rowGapsW);
+                let rowMaxH = 0;
+                let cursorX = startX;
+                let betweenGap = hGap;
+
+                if (isConstrainedWidth) {
+                    if (hStyle === 'spread') {
+                        const slot = extra / (row.length + 1);
+                        cursorX = startX + slot * dir;
+                        betweenGap = hGap + slot;
+                    } else if (hStyle === 'spread_inside') {
+                        cursorX = startX;
+                        betweenGap = row.length > 1 ? hGap + (extra / (row.length - 1)) : hGap;
+                    } else {
+                        // 'packed'
+                        const effBias = this.solver.isRTL ? (1 - hBias) : hBias;
+                        cursorX = startX + extra * effBias * dir;
+                        betweenGap = hGap;
+                    }
+                }
+
+                row.forEach((view, idx) => {
+                    view.x = this.solver.isRTL ? cursorX - view.w : cursorX;
+                    view.y = currentY;
+                    view.solvedX = true;
+                    view.solvedY = true;
+                    cursorX += (view.w + (idx < row.length - 1 ? betweenGap : 0)) * dir;
+                    rowMaxH = Math.max(rowMaxH, view.h);
+                });
+
+                flowMaxW = Math.max(flowMaxW, sumViewsW + rowGapsW);
+                currentY += rowMaxH + vGap;
+            });
+
+            const totalH = Math.max(0, currentY - startY - (rows.length > 0 ? vGap : 0));
             flowState.w = flowMaxW;
-            flowState.h = (currentY + rowMaxH) - startY;
+            flowState.h = totalH;
             flowState.x = this.solver.isRTL ? startX - flowMaxW : startX;
             flowState.y = startY;
-            
-            LogManager.i(this.TAG, `Flow ${flowId} arranged ${visibleIndex} views in ${rowCount} rows.`);
+
+            LogManager.i(this.TAG, `Flow ${flowId} arranged ${visibleIndex} views in ${rows.length} rows (${hStyle}).`);
         });
     }
 }

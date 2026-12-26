@@ -2,8 +2,9 @@ import { DensityConverter } from '../device/DensityConverter.js';
 import { LogManager } from '../core/LogManager.js'; // 🔥 Use LogManager
 
 export class LinearSolver {
-    constructor() {
+    constructor(resolver = null) {
         this.converter = new DensityConverter();
+        this.resolver = resolver;
         this.TAG = 'LinearSolver';
     }
 
@@ -112,16 +113,21 @@ export class LinearSolver {
         }
 
         // --- 4. Enforce Fixed Dimensions ---
-        // Skip match_parent, wrap_content, 0dp, and theme/dimen references (?attr/, @dimen/)
         const isDynamicDim = (v) => v && (v.startsWith('?') || v.startsWith('@dimen/'));
-        if (widthAttr && widthAttr !== 'match_parent' && widthAttr !== 'wrap_content' && widthAttr !== '0dp' && !isDynamicDim(widthAttr)) {
+        const isZeroW = widthAttr === '0dp' || widthAttr === '0px' || widthAttr === '0';
+        const isZeroH = heightAttr === '0dp' || heightAttr === '0px' || heightAttr === '0';
+        if (widthAttr && widthAttr !== 'match_parent' && widthAttr !== 'wrap_content' && !isZeroW && (!widthAttr.startsWith('?') && !(widthAttr.startsWith('@dimen/') && !this.resolver))) {
              const w = this.parsePx(widthAttr);
-             style += `width: ${w} !important; min-width: ${w} !important; max-width: ${w} !important; `;
+             if (parseFloat(w) > 0) {
+                 style += `width: ${w} !important; min-width: ${w} !important; max-width: ${w} !important; `;
+             }
         }
 
-        if (heightAttr && heightAttr !== 'match_parent' && heightAttr !== 'wrap_content' && heightAttr !== '0dp' && !isDynamicDim(heightAttr)) {
+        if (heightAttr && heightAttr !== 'match_parent' && heightAttr !== 'wrap_content' && !isZeroH && (!heightAttr.startsWith('?') && !(heightAttr.startsWith('@dimen/') && !this.resolver))) {
              const h = this.parsePx(heightAttr);
-             style += `height: ${h} !important; min-height: ${h} !important; max-height: ${h} !important; `;
+             if (parseFloat(h) > 0) {
+                 style += `height: ${h} !important; min-height: ${h} !important; max-height: ${h} !important; `;
+             }
         }
 
         // --- 5. Max Constraints ---
@@ -134,16 +140,18 @@ export class LinearSolver {
             LogManager.v(this.TAG, `Applying layout_gravity='${layoutGravity}' to @+id/${id}`);
             
             let selfAlign = '';
+            const isExactCenter = /\bcenter\b/.test(layoutGravity);
+            const hasFill = /\bfill\b/.test(layoutGravity);
             if (isVertical) {
                 if (layoutGravity.includes('left') || layoutGravity.includes('start')) selfAlign = 'flex-start';
                 else if (layoutGravity.includes('right') || layoutGravity.includes('end')) selfAlign = 'flex-end';
-                else if (layoutGravity.includes('center_horizontal') || layoutGravity.includes('center')) selfAlign = 'center';
-                else if (layoutGravity.includes('fill_horizontal') || layoutGravity.includes('fill')) selfAlign = 'stretch';
+                else if (layoutGravity.includes('center_horizontal') || isExactCenter) selfAlign = 'center';
+                else if (layoutGravity.includes('fill_horizontal') || hasFill) selfAlign = 'stretch';
             } else {
                 if (layoutGravity.includes('top')) selfAlign = 'flex-start';
                 else if (layoutGravity.includes('bottom')) selfAlign = 'flex-end';
-                else if (layoutGravity.includes('center_vertical') || layoutGravity.includes('center')) selfAlign = 'center';
-                else if (layoutGravity.includes('fill_vertical') || layoutGravity.includes('fill')) selfAlign = 'stretch';
+                else if (layoutGravity.includes('center_vertical') || isExactCenter) selfAlign = 'center';
+                else if (layoutGravity.includes('fill_vertical') || hasFill) selfAlign = 'stretch';
             }
             if (selfAlign) style += `align-self: ${selfAlign} !important;`;
         }
@@ -174,14 +182,12 @@ export class LinearSolver {
         if (typeof val === 'number') return val;
         
         let res = val;
-        // Use DensityConverter if available
-        if (this.converter && (val.endsWith('dp') || val.endsWith('sp'))) {
-            res = this.converter.parse(val); 
-        } else if (val.endsWith('px')) {
-            // Standard behavior
+        // Use DensityConverter with resolver so @dimen/ references resolve accurately
+        if (this.converter && (String(val).startsWith('@dimen/') || String(val).endsWith('dp') || String(val).endsWith('sp'))) {
+            res = this.converter.parse(val, this.resolver); 
+        } else if (String(val).endsWith('px')) {
             res = val;
         } else {
-            // ⚠️ Log invalid unit
             LogManager.w(this.TAG, `Invalid dimension format: '${val}'. Expected dp, sp, or px.`);
         }
         

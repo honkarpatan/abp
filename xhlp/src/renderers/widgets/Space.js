@@ -1,6 +1,7 @@
 // claude 
 
 import { BaseView } from './BaseView.js';
+import { cleanId, escapeAttr, getAttr } from '../../utils/htmlUtils.js';
 
 /**
  * Space - Invisible layout spacer
@@ -14,7 +15,9 @@ export class Space extends BaseView {
         
         // Make it invisible
         const spaceStyle = `${baseStyle} visibility: hidden !important; pointer-events: none !important;`;
+        const viewId = cleanId(getAttr(attr, 'id'));
+        const idAttr = viewId ? `id="${escapeAttr(viewId)}"` : '';
         
-        return `<div class="android-view space-view" style="${spaceStyle}"></div>`;
+        return `<div ${idAttr} class="android-view space-view" style="${spaceStyle}"></div>`;
     }
 }

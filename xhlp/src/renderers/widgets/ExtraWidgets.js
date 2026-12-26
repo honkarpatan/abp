@@ -1,6 +1,7 @@
 import { BaseView } from './BaseView.js';
 import { ViewGroup } from './ViewGroup.js';
 import { cleanId, escapeAttr, escapeHtml, getAttr, patchRootElement } from '../../utils/htmlUtils.js';
+import { renderSvgIcon } from '../../utils/icons.js';
 
 /**
  * Compact modular renderers for common AndroidX/framework widgets & containers:
@@ -95,7 +96,7 @@ export class CheckedTextView extends BaseView {
         const text = this.resolver.resolveString(getAttr(attr, 'text') || '');
         const checked = getAttr(attr, 'checked') === 'true';
         const primary = this.resolver.resolveColor('?attr/colorPrimary') || '#6200EE';
-        const mark = checked ? `<span style="color:${primary}; font-size:16px; font-weight:700;">&#10003;</span>` : `<span style="width:16px; display:inline-block;"></span>`;
+        const mark = checked ? renderSvgIcon('check', { size: 18, color: primary }) : `<span style="width:18px; display:inline-block;"></span>`;
         const idAttr = cleanId(getAttr(attr, 'id')) ? `id="${escapeAttr(cleanId(getAttr(attr, 'id')))}"` : '';
         return `<div ${idAttr} class="android-view checked-text-view" data-checked="${checked}" style="${baseStyle} display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:40px; padding:4px 12px; font-size:14px; font-family:Roboto,sans-serif;"><span>${escapeHtml(text)}</span>${mark}</div>`;
     }

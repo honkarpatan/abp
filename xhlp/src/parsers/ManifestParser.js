@@ -13,38 +13,36 @@ export class ManifestParser {
         this.fs = normalizeFSAdapter(fsAdapter);
     }
 
+    async _readManifest(projectRoot, fsOverride = null) {
+        const fs = fsOverride ? normalizeFSAdapter(fsOverride) : this.fs;
+        if (!projectRoot) return '';
+        const candidates = [
+            joinPath(projectRoot, 'app/src/main/AndroidManifest.xml'),
+            joinPath(projectRoot, 'src/main/AndroidManifest.xml'),
+            joinPath(projectRoot, 'AndroidManifest.xml')
+        ];
+        for (const candidate of candidates) {
+            try {
+                if (await fs.exists(candidate)) {
+                    const content = String((await fs.readFile(candidate, 'utf-8')) || '');
+                    if (content) return content;
+                }
+            } catch (e) {
+                LogManager.v('ManifestParser', `Manifest check skipped for ${candidate}: ${e.message}`);
+            }
+        }
+        return '';
+    }
+
     async getAppTheme(projectRoot, fsOverride = null) {
         const TAG = 'ManifestParser';
-        const fs = fsOverride ? normalizeFSAdapter(fsOverride) : this.fs;
         if (!projectRoot) return null;
 
         LogManager.d(TAG, `Attempting to resolve App Theme from project: ${projectRoot}`);
 
         try {
-            const candidates = [
-                joinPath(projectRoot, 'app/src/main/AndroidManifest.xml'),
-                joinPath(projectRoot, 'src/main/AndroidManifest.xml'),
-                joinPath(projectRoot, 'AndroidManifest.xml')
-            ];
-
-            let content = '';
-            for (const candidate of candidates) {
-                try {
-                    if (await fs.exists(candidate)) {
-                        content = String((await fs.readFile(candidate, 'utf-8')) || '');
-                        if (content) {
-                            LogManager.i(TAG, `AndroidManifest.xml found at: ${candidate}`);
-                            break;
-                        }
-                    }
-                } catch (e) {
-                    LogManager.v(TAG, `Manifest check skipped for ${candidate}: ${e.message}`);
-                }
-            }
-
-            if (!content) {
-                return null;
-            }
+            const content = await this._readManifest(projectRoot, fsOverride);
+            if (!content) return null;
 
             const match = content.match(/android:theme\s*=\s*"(@style\/[\w.]+)"/);
             if (match) {
@@ -56,5 +54,19 @@ export class ManifestParser {
             LogManager.e(TAG, `Exception during theme parsing: ${e.message}`);
         }
         return null;
+    }
+
+    async getAppLabel(projectRoot, fsOverride = null) {
+        if (!projectRoot) return null;
+        try {
+            const content = await this._readManifest(projectRoot, fsOverride);
+            if (!content) return null;
+            const appTag = content.match(/<application\b[^>]*>/);
+            if (!appTag) return null;
+            const labelMatch = appTag[0].match(/android:label\s*=\s*"([^"]+)"/);
+            return labelMatch ? labelMatch[1].trim() : null;
+        } catch {
+            return null;
+        }
     }
 }

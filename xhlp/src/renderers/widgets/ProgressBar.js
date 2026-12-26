@@ -224,6 +224,8 @@ export class ProgressBar extends BaseView {
     */
     renderCircular(baseStyle, indeterminate, progressPercent, color, trackColor, defaultSize, strokeWidth, attr) {
         const layoutWidth = attr.layout_width || attr['android:layout_width'];
+        const idClean = cleanId(attr['android:id'] || attr.id);
+        const idAttr = idClean ? `id="${escapeAttr(idClean)}"` : '';
         
         let size = defaultSize;
         
@@ -290,7 +292,7 @@ export class ProgressBar extends BaseView {
                         }
                     }
                 </style>
-                <div class="android-view progress-bar circular indeterminate" style="${cleanBaseStyle} ${containerStyle}">
+                <div ${idAttr} class="android-view progress-bar circular indeterminate" style="${cleanBaseStyle} ${containerStyle}">
                     <svg style="${svgStyle}" viewBox="0 0 ${sizePx} ${sizePx}">
                         <circle
                             cx="${center}"
@@ -327,7 +329,7 @@ export class ProgressBar extends BaseView {
             `;
 
             return `
-                <div class="android-view progress-bar circular determinate" style="${cleanBaseStyle} ${containerStyle}">
+                <div ${idAttr} class="android-view progress-bar circular determinate" style="${cleanBaseStyle} ${containerStyle}">
                     <svg style="${svgStyle}" viewBox="0 0 ${sizePx} ${sizePx}">
                         <circle
                             cx="${center}"

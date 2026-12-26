@@ -33,11 +33,10 @@ export class RelativeLayout extends ViewGroup {
         const cleanStyle = rawStyle.split(';').filter(part => {
             const key = part.split(':')[0]?.trim();
             if (!key) return false;
-            return !key.startsWith('padding') && // 🔥 STRIP CSS PADDING
-                   !key.startsWith('margin') && 
-                   !key.startsWith('height') && 
+            return !key.startsWith('padding') &&
+                   !key.startsWith('height') &&
                    (!key.startsWith('width') && !key.startsWith('min-') && !key.startsWith('max-')) &&
-                   (!key.startsWith('border') || key.includes('radius') || key.includes('style') || key.includes('color') || key.includes('image')); 
+                   (!key.startsWith('border') || key.includes('radius'));
         }).join('; ') + ';';
 
         let w = width || 360;
@@ -98,11 +97,26 @@ export class RelativeLayout extends ViewGroup {
             }
         });
 
+        const isWrapContentW = wAttr === 'wrap_content';
         const isWrapContent = hAttr === 'wrap_content';
 
         // SOLVE POSITIONS
         LogManager.d(TAG, 'Running RelativeSolver...');
         const solvedStyles = this.solver.solve(node.children, w, h, padding, isWrapContent);
+
+        let cssWidth = '100%';
+        if (isWrapContentW) {
+            let maxRight = 0;
+            solvedStyles.forEach(s => {
+                const styleLeft = s.css.match(/left:\s*([\d.]+)px/);
+                const leftVal = styleLeft ? parseFloat(styleLeft[1]) : 0;
+                const right = leftVal + (s.width || 0);
+                if (right > maxRight) maxRight = right;
+            });
+            cssWidth = `${Math.ceil(maxRight + pr)}px !important`;
+        } else if (wAttr && wAttr !== 'match_parent' && wAttr !== 'fill_parent' && w > 0) {
+            cssWidth = `${w}px`;
+        }
 
         let cssHeight = '100%';
         if (isWrapContent) {
@@ -123,7 +137,7 @@ export class RelativeLayout extends ViewGroup {
         const layoutStyle = `
             position: relative;
             overflow: hidden;
-            width: 100%;
+            width: ${cssWidth};
             height: ${cssHeight};
         `;
 

@@ -1,7 +1,9 @@
 /**
- * BlueprintRenderer.js V5.0 - Modular Architecture
- * Main orchestrator for blueprint rendering
- * Coordinates all sub-modules for clean, maintainable code
+ * BlueprintRenderer.js V5.1 - Modular Live Architecture
+ * Main orchestrator for blueprint rendering with:
+ *  - rAF-coalesced live redraws on scroll, resize, mutations, and FLIP animations
+ *  - Smart centered single-vs-dual constraint/chain routing
+ *  - Preserved selection across live edits
  */
 
 import { ConstraintExtractor } from './core/ConstraintExtractor.js';
@@ -18,14 +20,15 @@ export class BlueprintRenderer {
         this.constraintData = new Map();
         this.selectedId = null;
         this.rootElement = null;
-        
-        // Initialize sub-modules
+        this._rafPending = false;
+        this._motionRaf = null;
+        this._motionUntil = 0;
+
         this.svgManager = new SVGManager();
         this.extractor = new ConstraintExtractor();
         this.eventManager = new EventManager(this);
         this.geometry = new GeometryHelper();
-        
-        // Drawers
+
         this.lineDrawer = new LineDrawer(this.svgManager);
         this.guidelineDrawer = new GuidelineDrawer(this.svgManager);
         this.barrierDrawer = new BarrierDrawer(this.svgManager);
@@ -35,58 +38,131 @@ export class BlueprintRenderer {
     enableBlueprint(rootElement, constraintSolver) {
         if (!rootElement) return;
         this.rootElement = rootElement;
-
-        console.log('[Renderer] Enabled. (No class manipulation here)');
-        
-        // ❌ NO ClassList Add/Remove Here!
-        // rootElement.classList.add(...)  <-- DELETE THIS LINE
-
         this.eventManager.attach(rootElement);
 
-        if (constraintSolver && constraintSolver.nodeMap) {
+        if (constraintSolver && constraintSolver.nodeMap && constraintSolver.nodeMap.size > 0) {
             this.constraintData = this.extractor.extract(constraintSolver.nodeMap);
-            this.lineDrawer.setConstraintData(this.constraintData);
-            this.draw();
+        } else {
+            this.constraintData = new Map();
+            this.selectedId = null;
         }
-    }
-
-    disableBlueprint(rootElement) {
-        if (!rootElement) return;
-        
-        console.log('[Renderer] Disabled.');
-
-        // ❌ NO ClassList Remove Here!
-        // rootElement.classList.remove(...) <-- DELETE THIS LINE
-
-        this.eventManager.detach(rootElement);
-        this.svgManager.removeSVG();
-        this.selectedId = null;
+        this.lineDrawer.setLiveBias(null);
+        this.lineDrawer.setConstraintData(this.constraintData);
+        this.draw();
     }
 
     /**
-     * Main draw method
+     * Immediately refresh blueprint constraints after a live edit without tearing down listeners
+     * or clearing selectedId, then track FLIP/transition motion smoothly for `motionMs`.
+     */
+    updateSolver(constraintSolver, motionMs = 260) {
+        if (constraintSolver && constraintSolver.nodeMap && constraintSolver.nodeMap.size > 0) {
+            this.constraintData = this.extractor.extract(constraintSolver.nodeMap);
+        } else {
+            this.constraintData = new Map();
+            this.selectedId = null;
+        }
+        this.lineDrawer.setLiveBias(null);
+        this.lineDrawer.setConstraintData(this.constraintData);
+        if (this.rootElement) {
+            this.draw();
+            if (motionMs > 0) this.trackMotion(motionMs);
+        }
+    }
+
+    setLiveBias(liveBias) {
+        this.lineDrawer.setLiveBias(liveBias);
+        this.scheduleDraw();
+    }
+
+    disableBlueprint(rootElement) {
+        this._stopMotion();
+        this._rafPending = false;
+        this.lineDrawer.setLiveBias(null);
+        this.eventManager.detach(rootElement || this.rootElement);
+        this.svgManager.removeSVG();
+        this.selectedId = null;
+        this.rootElement = null;
+    }
+
+    /**
+     * Coalesced single-frame redraw (safe for high-frequency scroll/mutation events)
+     */
+    scheduleDraw() {
+        if (!this.rootElement || this._rafPending) return;
+        const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
+        if (!raf) {
+            this.draw();
+            return;
+        }
+        this._rafPending = true;
+        raf(() => {
+            this._rafPending = false;
+            this.draw();
+        });
+    }
+
+    /**
+     * Continuously redraw on animation frames for `durationMs` so chains/springs
+     * glide smoothly in sync with FLIP slide / scroll / CSS transitions, then stop automatically.
+     */
+    trackMotion(durationMs = 260) {
+        if (!this.rootElement) return;
+        const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null;
+        if (!raf) {
+            this.draw();
+            return;
+        }
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this._motionUntil = Math.max(this._motionUntil, now + durationMs);
+        if (this._motionRaf !== null) return;
+
+        const tick = () => {
+            if (!this.rootElement) {
+                this._motionRaf = null;
+                return;
+            }
+            this.draw();
+            const t = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (t < this._motionUntil) {
+                this._motionRaf = raf(tick);
+            } else {
+                this._motionRaf = null;
+            }
+        };
+        this._motionRaf = raf(tick);
+    }
+
+    _stopMotion() {
+        if (this._motionRaf !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(this._motionRaf);
+        }
+        this._motionRaf = null;
+        this._motionUntil = 0;
+    }
+
+    /**
+     * Main draw method (reuses SVG overlay in place — zero flicker)
      */
     draw() {
-        if (!this.rootElement) return;
+        if (!this.rootElement || !this.rootElement.isConnected) return;
 
-        // Create SVG overlay
         const svg = this.svgManager.createSVG(this.rootElement);
         if (!svg) return;
 
-        // Get scale factors
         const { scaleX, scaleY } = this.svgManager.getScaleFactors(this.rootElement);
 
-        // Draw all constraints
+        // Precompute symmetric lane offsets so single chains sit dead-center & dual pairs sit symmetrically
+        this.lineDrawer.prepareLanes(this.constraintData, this.selectedId);
+
         this.constraintData.forEach((constraint) => {
             if (constraint.isGuideline) {
                 this.guidelineDrawer.draw(svg, constraint, this.rootElement);
             } else if (constraint.isBarrier) {
                 this.barrierDrawer.draw(svg, constraint, this.rootElement);
             } else {
-                // Draw regular constraints
                 this.lineDrawer.draw(svg, constraint, this.rootElement, this.selectedId, scaleX, scaleY);
-                
-                // Draw anchors for selected view
+
                 if (constraint.id === this.selectedId) {
                     const element = this.rootElement.querySelector(`[id="${constraint.id}"]`);
                     if (element) {
@@ -98,14 +174,10 @@ export class BlueprintRenderer {
         });
     }
 
-    /**
-     * Inspect view (for debugging)
-     */
     inspectView(id) {
         const data = this.constraintData.get(id);
         if (!data) return;
-        
-        console.group(`%c 🔍 Inspector: ${id}`, 'color: #00E5FF; font-weight: bold;');
+        console.group(`%c Inspector: ${id}`, 'color: #00E5FF; font-weight: bold;');
         console.log(data);
         console.groupEnd();
     }

@@ -113,6 +113,21 @@ async function run() {
             platform: 'neutral',
             mainFields: ['module', 'main'],
             outfile: path.join(distDir, 'adapters/acode.cjs')
+        }),
+        esbuild.build({
+            ...shared,
+            entryPoints: [path.join(__dirname, 'src/editor/index.js')],
+            format: 'esm',
+            platform: 'browser',
+            outfile: path.join(distDir, 'editor.esm.js')
+        }),
+        esbuild.build({
+            ...shared,
+            entryPoints: [path.join(__dirname, 'src/editor/index.js')],
+            format: 'cjs',
+            platform: 'neutral',
+            mainFields: ['module', 'main'],
+            outfile: path.join(distDir, 'editor.cjs')
         })
     ]);
 

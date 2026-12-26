@@ -120,7 +120,12 @@ export class PreviewEngine {
                 statusBarColor = this.resolver.resolveColor('?android:attr/statusBarColor') || primaryDark || '#3700B3';
             }
 
-            const html = await this._renderNode(ast, 'Root', w, h, { includeStack: new Set() });
+            // Reset previous ConstraintLayout solver so non-ConstraintLayout layouts (e.g. RelativeLayout) never inherit stale blueprint overlays
+            if (typeof window !== 'undefined') {
+                window.__latestConstraintSolver = null;
+            }
+
+            const html = await this._renderNode(ast, 'Root', w, h, { includeStack: new Set(), nodePath: '0' });
             return { html, statusBarColor, isFullScreen, fitsSystemWindows: fitsAttr, width: w, height: h };
         } catch (e) {
             LogManager.e('AndroidRuntime', `FATAL EXCEPTION: ${e.message}`);
@@ -240,6 +245,13 @@ export class PreviewEngine {
             (node.type === 'fragment' || node.type.endsWith('FragmentContainerView') || node.type === 'ViewStub') &&
             (!node.children || node.children.length === 0)
         ) {
+            const fragName = String(attr['android:name'] || attr['class'] || '');
+            if (fragName.includes('SupportMapFragment') || fragName.includes('MapFragment')) {
+                const mapRenderer = this.viewFactory.create('MapView');
+                if (mapRenderer) {
+                    return await mapRenderer.render(node, parentType);
+                }
+            }
             const sub = await this.composer.expandFragmentOrStub(node, includeStack);
             if (sub?.node) {
                 const subNode = {
@@ -277,6 +289,15 @@ export class PreviewEngine {
             return await this._renderNode(subAst, pType, subW, subH, nextContext);
         };
 
+        const currentPath = context.nodePath || '0';
+        const injectPath = (html) => {
+            if (!html || typeof html !== 'string' || !currentPath) return html;
+            return html.replace(/^(\s*<[a-zA-Z][\w:-]*)(\s|>|\/)/, (m, open, sep) => {
+                if (/data-xhlp-path=/.test(html.slice(0, 220))) return m;
+                return `${open} data-xhlp-path="${escapeHtml(currentPath)}"${sep}`;
+            });
+        };
+
         if (this.viewFactory.isViewGroup(renderer)) {
             const resolvedChildren = [];
             for (const child of node.children || []) {
@@ -296,19 +317,29 @@ export class PreviewEngine {
                 }
             }
             const hydratedNode = { ...node, children: resolvedChildren };
+            const childIndexMap = new WeakMap();
+            resolvedChildren.forEach((c, idx) => {
+                if (c && typeof c === 'object') childIndexMap.set(c, idx);
+            });
 
             const renderChild = async (child, pType, overrideW, overrideH) => {
-                const childCtx = child?.__includeStack ? { ...nextContext, includeStack: child.__includeStack } : nextContext;
-                return await this._renderNode(child, pType, overrideW || availableW, overrideH || availableH, childCtx);
+                const idx = childIndexMap.has(child) ? childIndexMap.get(child) : resolvedChildren.indexOf(child);
+                const childPath = idx >= 0 ? `${currentPath}.${idx}` : currentPath;
+                const childCtx = child?.__includeStack
+                    ? { ...nextContext, includeStack: child.__includeStack, nodePath: childPath }
+                    : { ...nextContext, nodePath: childPath };
+                const nextW = overrideW !== null && overrideW !== undefined ? overrideW : availableW;
+                const nextH = overrideH !== null && overrideH !== undefined ? overrideH : availableH;
+                return await this._renderNode(child, pType, nextW, nextH, childCtx);
             };
 
             if (typeof renderer.renderWithBounds === 'function') {
-                return await renderer.renderWithBounds(hydratedNode, availableW, availableH, renderChild, parentType);
+                return injectPath(await renderer.renderWithBounds(hydratedNode, availableW, availableH, renderChild, parentType));
             }
-            return await renderer.render(hydratedNode, renderChild, parentType);
+            return injectPath(await renderer.render(hydratedNode, renderChild, parentType));
         }
 
-        return await renderer.render(node, parentType);
+        return injectPath(await renderer.render(node, parentType));
     }
 
     _findNodeById(node, id, callback) {

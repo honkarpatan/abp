@@ -83,8 +83,15 @@ export class HorizontalSolver {
 
         // Size
         const wAttr = this.helper.getAttr(attr, 'layout_width');
-        const minW = this.helper.parsePx(this.helper.getAttr(attr, 'minWidth')) || 0;
-        const maxW = this.helper.parsePx(this.helper.getAttr(attr, 'maxWidth')) || Infinity;
+        const minW = Math.max(
+            this.helper.parsePx(this.helper.getAttr(attr, 'minWidth')) || 0,
+            this.helper.parsePx(this.helper.getAttr(attr, 'layout_constraintWidth_min')) || 0
+        );
+        const rawMaxW = this.helper.parsePx(this.helper.getAttr(attr, 'maxWidth'));
+        const rawCMaxW = this.helper.parsePx(this.helper.getAttr(attr, 'layout_constraintWidth_max'));
+        let maxW = Infinity;
+        if (rawMaxW > 0) maxW = Math.min(maxW, rawMaxW);
+        if (rawCMaxW > 0) maxW = Math.min(maxW, rawCMaxW);
         const widthPercent = this.helper.getAttr(attr, 'layout_constraintWidth_percent');
 
         if (widthPercent && wAttr === '0dp') {

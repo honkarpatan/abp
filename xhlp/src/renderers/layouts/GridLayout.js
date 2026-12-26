@@ -21,112 +21,251 @@ export class GridLayout extends BaseView {
         const get = (name) => attr[name] || attr[`android:${name}`] || attr[`app:${name}`];
 
         // 1. Grid Configuration
-        const columnCount = parseInt(get('columnCount') || '1');
-        const rowCount = parseInt(get('rowCount') || '0');
+        const rawColCount = get('columnCount');
+        const hasExplicitCols = rawColCount !== undefined && rawColCount !== null && rawColCount !== '';
+        let columnCount = Math.max(1, parseInt(rawColCount || '1', 10));
+        const rowCount = Math.max(0, parseInt(get('rowCount') || '0', 10));
         const orientation = get('orientation') || 'horizontal';
+        const useDefaultMargins = get('useDefaultMargins') === 'true';
+        const gapPx = useDefaultMargins ? 8 : 0;
+        const allowDynamicCols = orientation === 'vertical' && !hasExplicitCols;
+
+        // Padding & Own Bounds
+        const p = get('padding');
+        const pH = get('paddingHorizontal');
+        const pV = get('paddingVertical');
+        const pl = this._parseVal(get('paddingLeft') || get('paddingStart') || pH || p);
+        const pr = this._parseVal(get('paddingRight') || get('paddingEnd') || pH || p);
+        const pt = this._parseVal(get('paddingTop') || pV || p);
+        const pb = this._parseVal(get('paddingBottom') || pV || p);
+
+        const ownWAttr = get('layout_width');
+        const ownHAttr = get('layout_height');
+        let resolvedW = width || 360;
+        let resolvedH = height || 640;
+        if (ownWAttr && ownWAttr !== 'match_parent' && ownWAttr !== 'wrap_content' && ownWAttr !== '0dp') {
+            const pw = this._parseVal(ownWAttr);
+            if (pw > 0) resolvedW = pw;
+        }
+        if (ownHAttr && ownHAttr !== 'match_parent' && ownHAttr !== 'wrap_content' && ownHAttr !== '0dp') {
+            const ph = this._parseVal(ownHAttr);
+            if (ph > 0) resolvedH = ph;
+        }
 
         LogManager.i(TAG, `Configuration: Columns=${columnCount}, Rows=${rowCount}, Orientation=${orientation}`);
 
-        // 2. Weight Calculation (Smart CSS Grid Template)
-        let colTemplates = new Array(columnCount).fill('auto');
-        
-        let currentCol = 0;
-        node.children.forEach((child, index) => {
-            const childAttr = child.attributes;
-            const cGet = (n) => childAttr[n] || childAttr[`android:${n}`] || childAttr[`app:${n}`];
-            
-            const explicitCol = parseInt(cGet('layout_column'));
-            if (!isNaN(explicitCol)) currentCol = explicitCol;
+        // 2. Occupancy-aware cell placement + column/row weights
+        const occupied = new Set();
+        const placements = [];
+        const colWeightsMap = new Map();
+        const rowWeightsMap = new Map();
+        let cursorR = 0;
+        let cursorC = 0;
+        let maxRowUsed = rowCount;
+        let maxColUsed = hasExplicitCols ? columnCount : 0;
 
-            const weight = parseFloat(cGet('layout_columnWeight') || '0');
-            const span = parseInt(cGet('layout_columnSpan') || '1');
-
-            if (weight > 0) {
-                LogManager.v(TAG, `Child #${index} has weight ${weight} at col ${currentCol}`);
-                for (let i = 0; i < span; i++) {
-                    if ((currentCol + i) < columnCount) {
-                        colTemplates[currentCol + i] = `${weight}fr`; 
-                    }
+        const isCellFree = (r, c, rs, cs) => {
+            for (let rr = r; rr < r + rs; rr++) {
+                for (let cc = c; cc < c + cs; cc++) {
+                    if (occupied.has(`${rr}:${cc}`)) return false;
                 }
             }
-            
-            currentCol += span;
-            if (currentCol >= columnCount) currentCol = 0;
+            return true;
+        };
+        const markCell = (r, c, rs, cs) => {
+            for (let rr = r; rr < r + rs; rr++) {
+                for (let cc = c; cc < c + cs; cc++) {
+                    occupied.add(`${rr}:${cc}`);
+                }
+            }
+        };
+
+        node.children.forEach((child) => {
+            const cAttr = child.attributes || {};
+            const cGet = (n) => cAttr[n] || cAttr[`android:${n}`] || cAttr[`app:${n}`];
+            const rowStr = cGet('layout_row');
+            const colStr = cGet('layout_column');
+            const rowSpan = Math.max(1, parseInt(cGet('layout_rowSpan') || '1', 10));
+            const rawColSpan = Math.max(1, parseInt(cGet('layout_columnSpan') || '1', 10));
+            const colSpan = allowDynamicCols ? rawColSpan : Math.min(columnCount, rawColSpan);
+            const colWeight = parseFloat(cGet('layout_columnWeight') || '0') || 0;
+            const rowWeight = parseFloat(cGet('layout_rowWeight') || '0') || 0;
+
+            let r = rowStr !== undefined && rowStr !== null && rowStr !== '' ? Math.max(0, parseInt(rowStr, 10)) : null;
+            let c = colStr !== undefined && colStr !== null && colStr !== '' ? Math.max(0, parseInt(colStr, 10)) : null;
+
+            if (r === null && c === null) {
+                let guard = 0;
+                while (
+                    guard < 10000 &&
+                    (!isCellFree(cursorR, cursorC, rowSpan, colSpan) || (!allowDynamicCols && cursorC + colSpan > columnCount))
+                ) {
+                    guard++;
+                    if (orientation === 'vertical' && rowCount > 0) {
+                        cursorR++;
+                        if (cursorR + rowSpan > rowCount && cursorR > 0) {
+                            cursorR = 0;
+                            cursorC++;
+                        }
+                    } else if (allowDynamicCols) {
+                        cursorC++;
+                    } else {
+                        cursorC++;
+                        if (cursorC + colSpan > columnCount) {
+                            cursorC = 0;
+                            cursorR++;
+                        }
+                    }
+                }
+                r = cursorR;
+                c = cursorC;
+                if (orientation === 'vertical' && rowCount > 0) {
+                    cursorR += rowSpan;
+                    if (cursorR >= rowCount) { cursorR = 0; cursorC++; }
+                } else if (allowDynamicCols) {
+                    cursorR += rowSpan;
+                } else {
+                    cursorC += colSpan;
+                    if (cursorC >= columnCount) { cursorC = 0; cursorR++; }
+                }
+            } else {
+                r = r ?? cursorR;
+                c = c ?? 0;
+            }
+
+            markCell(r, c, rowSpan, colSpan);
+            maxRowUsed = Math.max(maxRowUsed, r + rowSpan);
+            maxColUsed = Math.max(maxColUsed, c + colSpan);
+            if (allowDynamicCols) {
+                columnCount = Math.max(columnCount, maxColUsed);
+            }
+
+            const gravity = cGet('layout_gravity') || '';
+            const cWAttr = cGet('layout_width');
+            const cHAttr = cGet('layout_height');
+            const isZeroCW = cWAttr === '0dp' || cWAttr === '0px' || cWAttr === '0';
+            const isZeroCH = cHAttr === '0dp' || cHAttr === '0px' || cHAttr === '0';
+            const fillH = /\bfill\b/.test(gravity) || gravity.includes('fill_horizontal');
+            const fillV = /\bfill\b/.test(gravity) || gravity.includes('fill_vertical');
+            const effColWeight = colWeight > 0 ? colWeight : (isZeroCW && fillH ? 1 : 0);
+            const effRowWeight = rowWeight > 0 ? rowWeight : (isZeroCH && fillV ? 1 : 0);
+
+            if (effColWeight > 0) {
+                const perCol = effColWeight / colSpan;
+                const upperC = allowDynamicCols ? c + colSpan : Math.min(columnCount, c + colSpan);
+                for (let cc = c; cc < upperC; cc++) {
+                    colWeightsMap.set(cc, Math.max(colWeightsMap.get(cc) || 0, perCol));
+                }
+            }
+            if (effRowWeight > 0) {
+                const perRow = effRowWeight / rowSpan;
+                for (let rr = r; rr < r + rowSpan; rr++) {
+                    rowWeightsMap.set(rr, Math.max(rowWeightsMap.get(rr) || 0, perRow));
+                }
+            }
+
+            placements.push({ r, c, rowSpan, colSpan, colWeight: effColWeight, rowWeight: effRowWeight, hasExplicitRow: rowStr !== undefined && rowStr !== '', hasExplicitCol: colStr !== undefined && colStr !== '' });
         });
 
-        // If all columns are auto but we have items, default to 1fr to spread if needed, or keep auto
-        // Better: layout_columnWeight usually implies equal width distribution if set to 1.
-        
+        const finalColCount = Math.max(columnCount, maxColUsed, 1);
+        const colWeights = [];
+        for (let cc = 0; cc < finalColCount; cc++) colWeights.push(colWeightsMap.get(cc) || 0);
+        const availW = Math.max(0, resolvedW - pl - pr - gapPx * Math.max(0, finalColCount - 1));
+        const availH = Math.max(0, resolvedH - pt - pb);
+
+        const totalColWeight = colWeights.reduce((a, b) => a + b, 0);
+        const colTemplates = colWeights.map(w => (w > 0 ? `minmax(0, ${w}fr)` : 'auto'));
         const gridTemplateColumns = colTemplates.join(' ');
         LogManager.v(TAG, `Final Grid Template Columns: [${gridTemplateColumns}]`);
 
-        const useDefaultMargins = get('useDefaultMargins') === 'true';
+        let gridTemplateRows = '';
+        if (rowWeightsMap.size > 0 && maxRowUsed > 0) {
+            const rowTracks = [];
+            for (let rr = 0; rr < maxRowUsed; rr++) {
+                const rw = rowWeightsMap.get(rr) || 0;
+                rowTracks.push(rw > 0 ? `minmax(0, ${rw}fr)` : 'auto');
+            }
+            gridTemplateRows = `grid-template-rows: ${rowTracks.join(' ')};`;
+        } else if (rowCount > 0) {
+            gridTemplateRows = `grid-template-rows: repeat(${Math.max(rowCount, maxRowUsed)}, auto);`;
+        }
+
+        const totalRowWeight = Array.from(rowWeightsMap.values()).reduce((a, b) => a + b, 0);
         const gridStyle = `
             display: grid;
             grid-template-columns: ${gridTemplateColumns};
-            ${rowCount > 0 ? `grid-template-rows: repeat(${rowCount}, auto);` : ''}
+            ${gridTemplateRows}
             grid-auto-flow: ${orientation === 'vertical' ? 'column' : 'row'};
+            justify-content: ${totalColWeight > 0 ? 'stretch' : 'start'};
+            align-content: ${totalRowWeight > 0 ? 'stretch' : 'start'};
             ${useDefaultMargins ? 'gap: 8px;' : ''}
         `;
 
-        // 3. Render Children
+        // 3. Render Children with accurate cell width/height bounds
         const childrenHtmlArray = await Promise.all(node.children.map(async (child, idx) => {
-            let html = await renderChildCallback(child, 'GridLayout');
-
-            const cAttr = child.attributes;
+            const plInfo = placements[idx];
+            const cAttr = child.attributes || {};
             const cGet = (n) => cAttr[n] || cAttr[`android:${n}`] || cAttr[`app:${n}`];
 
-            const row = cGet('layout_row');
-            const col = cGet('layout_column');
-            const rowSpan = cGet('layout_rowSpan') || '1';
-            const colSpan = cGet('layout_columnSpan') || '1';
-            const colWeight = parseFloat(cGet('layout_columnWeight') || '0');
-            const rowWeight = parseFloat(cGet('layout_rowWeight') || '0');
-            
+            // Compute estimated cell width & height so nested ConstraintLayout/RelativeLayout solve accurately
+            let cellW = totalColWeight > 0
+                ? Math.floor(availW * (colWeights.slice(plInfo.c, plInfo.c + plInfo.colSpan).reduce((a, b) => a + (b || 0), 0) / totalColWeight))
+                : Math.floor((availW / columnCount) * plInfo.colSpan);
+            cellW = Math.max(0, cellW + gapPx * Math.max(0, plInfo.colSpan - 1));
+
+            let cellH = availH;
+            if (totalRowWeight > 0 && plInfo.rowWeight > 0) {
+                let sumSpanRowW = 0;
+                for (let rr = plInfo.r; rr < plInfo.r + plInfo.rowSpan; rr++) sumSpanRowW += (rowWeightsMap.get(rr) || 0);
+                cellH = Math.max(0, Math.floor(availH * (sumSpanRowW / totalRowWeight)));
+            }
+
+            let html = await renderChildCallback(child, 'GridLayout', cellW, cellH);
+
             // --- Gravity Logic (Alignment) ---
             const gravity = cGet('layout_gravity') || '';
-            let justify = 'stretch'; 
+            const isExactCenter = /\bcenter\b/.test(gravity);
+            const hasFill = /\bfill\b/.test(gravity);
+            let justify = 'stretch';
             let align = 'stretch';
 
-            // Horizontal Gravity
             if (gravity.includes('left') || gravity.includes('start')) justify = 'start';
             else if (gravity.includes('right') || gravity.includes('end')) justify = 'end';
-            else if (gravity.includes('center_horizontal')) justify = 'center';
-            else if (gravity.includes('fill_horizontal') || gravity.includes('fill')) justify = 'stretch';
-            
-            // Vertical Gravity
+            else if (gravity.includes('center_horizontal') || isExactCenter) justify = 'center';
+            else if (gravity.includes('fill_horizontal') || hasFill) justify = 'stretch';
+
             if (gravity.includes('top')) align = 'start';
             else if (gravity.includes('bottom')) align = 'end';
-            else if (gravity.includes('center_vertical')) align = 'center';
-            else if (gravity.includes('fill_vertical') || gravity.includes('fill')) align = 'stretch';
+            else if (gravity.includes('center_vertical') || isExactCenter) align = 'center';
+            else if (gravity.includes('fill_vertical') || hasFill) align = 'stretch';
 
-            if (gravity === 'center') { justify = 'center'; align = 'center'; }
+            const mAll = this._parseVal(cGet('layout_margin'));
+            const mH = this._parseVal(cGet('layout_marginHorizontal'));
+            const mV = this._parseVal(cGet('layout_marginVertical'));
+            const ml = this._parseVal(cGet('layout_marginStart') || cGet('layout_marginLeft')) || mH || mAll;
+            const mr = this._parseVal(cGet('layout_marginEnd') || cGet('layout_marginRight')) || mH || mAll;
+            const mt = this._parseVal(cGet('layout_marginTop')) || mV || mAll;
+            const mb = this._parseVal(cGet('layout_marginBottom')) || mV || mAll;
 
-            // Log positioning details for complex grids
-            if (row || col || rowSpan !== '1' || colSpan !== '1') {
-                LogManager.v(TAG, `Child #${idx} Position: Row=${row || 'auto'}, Col=${col || 'auto'}, RowSpan=${rowSpan}, ColSpan=${colSpan}, Gravity=${gravity}`);
-            }
-
-            // Android Weight Behavior
-            // If weight is used and no specific gravity prevents it, force fill the cell.
-            // This overrides 'wrap_content' max-width behavior from BaseView.
             let sizeOverride = '';
-            
-            if (colWeight > 0 && justify === 'stretch') {
-                sizeOverride += 'width: 100% !important;';
+            if (plInfo.colWeight > 0 && justify === 'stretch') {
+                const wCalc = (ml + mr) > 0 ? `calc(100% - ${ml + mr}px)` : '100%';
+                sizeOverride += `width: ${wCalc} !important; min-width: 0 !important;`;
             }
-            if (rowWeight > 0 && align === 'stretch') {
-                sizeOverride += 'height: 100% !important;';
+            if (plInfo.rowWeight > 0 && align === 'stretch') {
+                const hCalc = (mt + mb) > 0 ? `calc(100% - ${mt + mb}px)` : '100%';
+                sizeOverride += `height: ${hCalc} !important; min-height: 0 !important;`;
             }
 
-            let childStyle = `
-                ${row ? `grid-row-start: ${parseInt(row) + 1};` : ''}
-                ${col ? `grid-column-start: ${parseInt(col) + 1};` : ''}
-                grid-row-end: span ${rowSpan};
-                grid-column-end: span ${colSpan};
+            const childStyle = `
+                grid-row-start: ${plInfo.r + 1};
+                grid-column-start: ${plInfo.c + 1};
+                grid-row-end: span ${plInfo.rowSpan};
+                grid-column-end: span ${plInfo.colSpan};
                 justify-self: ${justify} !important;
                 align-self: ${align} !important;
                 max-width: 100%;
+                min-width: 0;
                 ${sizeOverride}
             `;
 
@@ -140,5 +279,10 @@ export class GridLayout extends BaseView {
                 ${childrenHtmlArray.join('')}
             </div>
         `;
+    }
+
+    _parseVal(val) {
+        if (!val) return 0;
+        return parseFloat(this.converter.parse(val, this.resolver)) || 0;
     }
 }

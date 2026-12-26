@@ -1,8 +1,8 @@
 /**
  * EventManager.js
- * Handles user interaction events (click, scroll) in blueprint mode.
- * UI-agnostic: notifies host applications via renderer.onSelectView callback
- * instead of coupling directly to Acode's sidebar UI.
+ * Handles live interaction events (click, capture-phase scroll for nested ScrollViews,
+ * resize, CSS transitions, and DOM/style mutations) so blueprint constraint lines,
+ * chains, and springs smoothly track every scroll and live move without re-tapping.
  */
 
 import { LogManager } from '../../../core/LogManager.js';
@@ -10,11 +10,17 @@ import { LogManager } from '../../../core/LogManager.js';
 export class EventManager {
     constructor(renderer) {
         this.renderer = renderer;
-        this.isScrolling = false;
-        this.scrollTimeout = null;
+        this._attachedRoot = null;
+        this._resizeObserver = null;
+        this._mutationObserver = null;
 
         this._clickHandler = (e) => this.handleClick(e);
-        this._scrollHandler = (e) => this.handleScroll(e);
+        this._scrollHandler = () => this.renderer.scheduleDraw();
+        this._transitionHandler = (e) => {
+            if (e?.target?.closest?.('.blueprint-springs-overlay')) return;
+            this.renderer.trackMotion?.(260);
+        };
+        this._resizeHandler = () => this.renderer.scheduleDraw();
     }
 
     attach(rootElement) {
@@ -22,16 +28,75 @@ export class EventManager {
             LogManager.e('EventManager', 'Failed to attach: Root element is null.');
             return;
         }
+        if (this._attachedRoot && this._attachedRoot !== rootElement) {
+            this.detach(this._attachedRoot);
+        }
+        this._attachedRoot = rootElement;
+
         rootElement.removeEventListener('click', this._clickHandler);
         rootElement.addEventListener('click', this._clickHandler);
-        LogManager.d('EventManager', 'Event listeners attached to root.');
+
+        // Capture-phase passive scroll catches BOTH rootElement and every nested ScrollView/RecyclerView
+        rootElement.removeEventListener('scroll', this._scrollHandler, { capture: true });
+        rootElement.addEventListener('scroll', this._scrollHandler, { capture: true, passive: true });
+
+        rootElement.removeEventListener('transitionstart', this._transitionHandler, true);
+        rootElement.addEventListener('transitionstart', this._transitionHandler, true);
+        rootElement.removeEventListener('animationstart', this._transitionHandler, true);
+        rootElement.addEventListener('animationstart', this._transitionHandler, true);
+
+        if (typeof window !== 'undefined') {
+            window.removeEventListener('resize', this._resizeHandler);
+            window.addEventListener('resize', this._resizeHandler, { passive: true });
+        }
+
+        if (typeof ResizeObserver !== 'undefined' && !this._resizeObserver) {
+            this._resizeObserver = new ResizeObserver(() => this.renderer.scheduleDraw());
+            this._resizeObserver.observe(rootElement);
+        }
+
+        if (typeof MutationObserver !== 'undefined' && !this._mutationObserver) {
+            this._mutationObserver = new MutationObserver((mutations) => {
+                for (const m of mutations) {
+                    const target = m.target;
+                    if (target?.classList?.contains?.('blueprint-springs-overlay')) continue;
+                    if (target?.closest?.('.blueprint-springs-overlay')) continue;
+                    this.renderer.scheduleDraw();
+                    break;
+                }
+            });
+            this._mutationObserver.observe(rootElement, {
+                attributes: true,
+                attributeFilter: ['style', 'class'],
+                subtree: true,
+            });
+        }
+
+        LogManager.d('EventManager', 'Live blueprint listeners attached.');
     }
 
     detach(rootElement) {
-        if (!rootElement) return;
-        rootElement.removeEventListener('click', this._clickHandler);
-        rootElement.removeEventListener('scroll', this._scrollHandler);
-        LogManager.d('EventManager', 'Event listeners detached.');
+        const target = rootElement || this._attachedRoot;
+        if (!target) return;
+
+        target.removeEventListener('click', this._clickHandler);
+        target.removeEventListener('scroll', this._scrollHandler, { capture: true });
+        target.removeEventListener('transitionstart', this._transitionHandler, true);
+        target.removeEventListener('animationstart', this._transitionHandler, true);
+
+        if (typeof window !== 'undefined') {
+            window.removeEventListener('resize', this._resizeHandler);
+        }
+        if (this._resizeObserver) {
+            this._resizeObserver.disconnect();
+            this._resizeObserver = null;
+        }
+        if (this._mutationObserver) {
+            this._mutationObserver.disconnect();
+            this._mutationObserver = null;
+        }
+        this._attachedRoot = null;
+        LogManager.d('EventManager', 'Live blueprint listeners detached.');
     }
 
     handleClick(e) {
@@ -39,7 +104,6 @@ export class EventManager {
         const win = typeof window !== 'undefined' ? window : null;
 
         if (!targetView || targetView === this.renderer.rootElement) {
-            LogManager.v('EventManager', 'Click on background/root. Deselecting view.');
             this.renderer.selectedId = null;
             if (win) win.__selectedViewId = null;
             if (typeof this.renderer.onSelectView === 'function') {
@@ -53,41 +117,21 @@ export class EventManager {
             if (win) win.__selectedViewId = cleanId;
 
             if (cleanId) {
-                LogManager.i('EventManager', `View Selected: ${cleanId}`);
                 const data = this.renderer.constraintData?.get(cleanId) || null;
                 if (typeof this.renderer.onSelectView === 'function') {
-                    this.renderer.onSelectView(cleanId, data);
+                    this.renderer.onSelectView(cleanId, data, targetView);
                 }
                 this.inspectView(cleanId);
-            } else {
-                LogManager.w('EventManager', 'Clicked view has no ID.');
             }
         }
 
-        this.renderer.draw();
-    }
-
-    handleScroll() {
-        if (this.isScrolling) return;
-        this.isScrolling = true;
-        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-            window.requestAnimationFrame(() => {
-                this.renderer.draw();
-                this.isScrolling = false;
-            });
-        } else {
-            this.renderer.draw();
-            this.isScrolling = false;
-        }
+        this.renderer.scheduleDraw();
     }
 
     inspectView(id) {
         if (!this.renderer.constraintData) return;
         const data = this.renderer.constraintData.get(id);
-        if (!data) {
-            LogManager.w('EventManager', `No constraint data found for ID: ${id}`);
-            return;
-        }
+        if (!data) return;
         LogManager.d('Inspector', `Inspecting [${id}]: ${data.widthMode} x ${data.heightMode} (${Math.round(data.w)}x${Math.round(data.h)})`);
     }
 }

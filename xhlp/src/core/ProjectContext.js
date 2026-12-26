@@ -169,7 +169,6 @@ export class ProjectContext {
             }
         }
 
-        LogManager.w('ResourceManager', `Drawable not found: ${name}`);
         return null;
     }
 
