@@ -33,3 +33,14 @@ export {
     setConstraintBias,
     clearAllConstraints,
 } from './ops/constraintGraph.js';
+export { ATTR_SCHEMAS, getAttrSchemaForNode } from './catalog/attrSchema.js';
+export { CONTAINER_SCHEMAS } from './catalog/containerSchemas.js';
+export { LAYOUT_PARENT_SCHEMAS } from './catalog/layoutParentSchemas.js';
+export { WIDGET_SCHEMAS, DESIGN_TOOLS_ATTRS } from './catalog/widgetSchemas.js';
+export {
+    WIDGET_CATALOG,
+    searchWidgetCatalog,
+    validateInsertTarget,
+    buildCatalogSnippet,
+} from './catalog/widgetCatalog.js';
+export { lintLayoutXml } from './catalog/layoutLint.js';

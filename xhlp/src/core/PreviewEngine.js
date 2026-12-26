@@ -9,7 +9,7 @@ import { LogManager } from './LogManager.js';
 import { DeviceConfig } from '../device/DeviceConfig.js';
 import { buildHtmlDocument } from '../host/renderDocument.js';
 import { getStandaloneInteractionScript } from '../host/interactions.js';
-import { escapeHtml, getAttr } from '../utils/htmlUtils.js';
+import { escapeHtml, findOpeningRootOffset, getAttr } from '../utils/htmlUtils.js';
 
 /**
  * Pure, storage-agnostic Android XML-to-HTML rendering engine.
@@ -292,10 +292,14 @@ export class PreviewEngine {
         const currentPath = context.nodePath || '0';
         const injectPath = (html) => {
             if (!html || typeof html !== 'string' || !currentPath) return html;
-            return html.replace(/^(\s*<[a-zA-Z][\w:-]*)(\s|>|\/)/, (m, open, sep) => {
-                if (/data-xhlp-path=/.test(html.slice(0, 220))) return m;
+            const offset = findOpeningRootOffset(html);
+            const prefix = html.slice(0, offset);
+            const tail = html.slice(offset);
+            const patched = tail.replace(/^(<[a-zA-Z][\w:-]*)(\s|>|\/)/, (m, open, sep) => {
+                if (/data-xhlp-path=/.test(tail.slice(0, 260))) return m;
                 return `${open} data-xhlp-path="${escapeHtml(currentPath)}"${sep}`;
             });
+            return prefix + patched;
         };
 
         if (this.viewFactory.isViewGroup(renderer)) {

@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+<!-- expect: va 0 0 50 200
+expect: vb 0 200 50 100
+expect: vc 50 0 50 200
+expect: vd 50 200 50 100 -->
+<LinearLayout android:layout_width="50dp" android:layout_height="300dp" android:orientation="vertical">
+ <LinearLayout android:id="@+id/va" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:padding="8dp"/>
+ <FrameLayout android:id="@+id/vb" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+</LinearLayout>
+<LinearLayout android:layout_width="50dp" android:layout_height="300dp" android:orientation="vertical">
+ <View android:id="@+id/vc" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:padding="8dp"/>
+ <View android:id="@+id/vd" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+</LinearLayout>
+</LinearLayout>

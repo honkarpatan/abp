@@ -122,6 +122,12 @@ export class LinearLayout extends BaseView {
         const totalWeight = weightSumAttr > 0 ? weightSumAttr : sumChildWeights;
         const availableMain = isVert ? childAvailableH : childAvailableW;
         const remainingMain = Math.max(0, availableMain - totalFixedMain);
+        const hasUnweightedDynamicSibling = node.children.some((child, idx) => {
+            if (isGone(child)) return false;
+            const m = childMetrics[idx];
+            return m.weight === 0 && !m.isFixedMain;
+        });
+        const canUseExactWeightCalc = totalWeight > 0 && !hasUnweightedDynamicSibling;
 
         const childrenHtmlArray = await Promise.all(node.children.map(async (child, idx) => {
             const m = childMetrics[idx];
@@ -145,7 +151,17 @@ export class LinearLayout extends BaseView {
             }
 
             let childHtml = await renderChildCallback(child, 'LinearLayout', nextW, nextH);
-            const flexStyle = this.solver.getFlexStyle(child.attributes, orientation, gravity, totalWeight);
+            let flexStyle = this.solver.getFlexStyle(child.attributes, orientation, gravity, totalWeight);
+            if (canUseExactWeightCalc && !isGone(child) && m.weight > 0 && m.isZeroMain) {
+                // Android weight distributes available space on border-box; CSS flexbox clamps flex-basis:0 to padding sum.
+                const ratio = m.weight / totalWeight;
+                const expr = totalFixedMain > 0
+                    ? `calc((100% - ${totalFixedMain}px) * ${ratio})`
+                    : `calc(100% * ${ratio})`;
+                const mainProp = isVert ? 'height' : 'width';
+                const minProp = isVert ? 'min-height' : 'min-width';
+                flexStyle = `${flexStyle.replace(/flex:\s*[^;]+;\s*/gi, '')} box-sizing: border-box !important; flex: 0 0 ${expr} !important; ${mainProp}: ${expr} !important; ${minProp}: 0px !important;`;
+            }
             const safetyStyle = `max-width: 100%;`;
 
             return patchRootElement(childHtml, { prependStyle: `${flexStyle} ${safetyStyle}` });
@@ -165,7 +181,16 @@ export class LinearLayout extends BaseView {
         // Preserve unused weight fraction when android:weightSum > sum(layout_weight)
         if (weightSumAttr > 0 && sumChildWeights > 0 && weightSumAttr > sumChildWeights) {
             const remWeight = weightSumAttr - sumChildWeights;
-            innerHtml += `<div class="ll-weight-spacer" aria-hidden="true" style="flex: ${remWeight} ${remWeight} 0px !important; min-width: 0; min-height: 0; pointer-events: none;"></div>`;
+            if (canUseExactWeightCalc) {
+                const ratio = remWeight / totalWeight;
+                const expr = totalFixedMain > 0
+                    ? `calc((100% - ${totalFixedMain}px) * ${ratio})`
+                    : `calc(100% * ${ratio})`;
+                const mainProp = isVert ? 'height' : 'width';
+                innerHtml += `<div class="ll-weight-spacer" aria-hidden="true" style="flex: 0 0 ${expr} !important; ${mainProp}: ${expr} !important; min-width: 0; min-height: 0; pointer-events: none;"></div>`;
+            } else {
+                innerHtml += `<div class="ll-weight-spacer" aria-hidden="true" style="flex: ${remWeight} ${remWeight} 0px !important; min-width: 0; min-height: 0; pointer-events: none;"></div>`;
+            }
         }
 
         const viewId = cleanId(getAttr(attr, 'id'));

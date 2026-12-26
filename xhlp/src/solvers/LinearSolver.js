@@ -81,7 +81,7 @@ export class LinearSolver {
 
             if (isZeroSize) flexBasis = '0px'; 
             
-            style += `flex: ${weight} ${weight} ${flexBasis} !important; `;
+            style += `flex: ${weight} ${weight} ${flexBasis} !important; box-sizing: border-box !important; `;
             
             if (isVertical) {
                 style += isZeroSize ? `min-height: 0px !important;` : `min-height: min-content;`;

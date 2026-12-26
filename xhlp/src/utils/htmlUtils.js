@@ -35,19 +35,50 @@ export function cleanId(rawId) {
 }
 
 /**
+ * Finds the start index of the first real opening element tag, skipping leading
+ * whitespace, HTML comments, <style>...</style>, and <script>...</script> blocks.
+ * Prevents EditText/ProgressBar <style> blocks from receiving display:flex or data-xhlp-path.
+ */
+export function findOpeningRootOffset(html) {
+    if (!html || typeof html !== 'string') return 0;
+    let i = 0;
+    const len = html.length;
+    while (i < len) {
+        const ws = html.slice(i).match(/^\s+/);
+        if (ws) { i += ws[0].length; continue; }
+        if (html.startsWith('<!--', i)) {
+            const end = html.indexOf('-->', i + 4);
+            if (end === -1) break;
+            i = end + 3;
+            continue;
+        }
+        const styleOrScript = html.slice(i).match(/^<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/i);
+        if (styleOrScript) {
+            i += styleOrScript[0].length;
+            continue;
+        }
+        break;
+    }
+    return i;
+}
+
+/**
  * Safely merges extra CSS declarations and/or class names onto the OPENING root tag
- * of a rendered HTML fragment (never mutating nested SVG or child attributes).
+ * of a rendered HTML fragment (never mutating leading <style>/<script>, nested SVG, or child attributes).
  */
 export function patchRootElement(html, { addClasses = '', prependStyle = '', appendStyle = '', addAttrs = '' } = {}) {
     if (!html || typeof html !== 'string') return html || '';
 
-    const match = html.match(/^(\s*<[a-zA-Z][\w-]*)([^>]*?)(\s*\/?>)/);
+    const offset = findOpeningRootOffset(html);
+    const prefix = html.slice(0, offset);
+    const tail = html.slice(offset);
+    const match = tail.match(/^(<[a-zA-Z][\w:-]*)([^>]*?)(\s*\/?>)/);
     if (!match) return html;
 
     const tagStart = match[1];
     let attrs = match[2];
     const tagEnd = match[3];
-    const rest = html.slice(match[0].length);
+    const rest = tail.slice(match[0].length);
 
     if (addClasses) {
         if (/\sclass="([^"]*)"/.test(attrs)) {
@@ -73,7 +104,7 @@ export function patchRootElement(html, { addClasses = '', prependStyle = '', app
         attrs += ` ${addAttrs.trim()}`;
     }
 
-    return `${tagStart}${attrs}${tagEnd}${rest}`;
+    return `${prefix}${tagStart}${attrs}${tagEnd}${rest}`;
 }
 
 export function mergeRootStyles(html, extraStyle, prepend = true) {
