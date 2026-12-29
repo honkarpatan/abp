@@ -15,35 +15,31 @@ export class GuidelineDrawer {
     /**
      * Draw guideline
      */
-    draw(svg, constraint, rootElement) {
+    draw(svg, constraint, rootElement, parentRect = null) {
         if (!constraint.isGuideline) return;
 
-        const parentW = rootElement.offsetWidth;
-        const parentH = rootElement.offsetHeight;
+        const baseX = parentRect ? parentRect.left : 0;
+        const baseY = parentRect ? parentRect.top : 0;
+        const parentW = parentRect ? parentRect.width : rootElement.offsetWidth;
+        const parentH = parentRect ? parentRect.height : rootElement.offsetHeight;
 
         let x1, y1, x2, y2;
         const isVertical = (constraint.guideX !== null && constraint.guideX !== undefined);
 
         if (isVertical) {
-            // Vertical guideline
-            x1 = constraint.guideX;
-            y1 = 0;
-            x2 = constraint.guideX;
-            y2 = parentH;
+            x1 = baseX + constraint.guideX;
+            y1 = baseY;
+            x2 = baseX + constraint.guideX;
+            y2 = baseY + parentH;
         } else {
-            // Horizontal guideline
-            x1 = 0;
-            y1 = constraint.guideY;
-            x2 = parentW;
-            y2 = constraint.guideY;
+            x1 = baseX;
+            y1 = baseY + constraint.guideY;
+            x2 = baseX + parentW;
+            y2 = baseY + constraint.guideY;
         }
-
-        // Log drawing action
-        LogManager.v('GuidelineDrawer', `Drawing ${isVertical ? 'Vertical' : 'Horizontal'} Guideline at ${Math.round(isVertical ? x1 : y1)}px`);
 
         const color = this.colors.getGuidelineColor();
 
-        // Draw dashed line
         const line = this.svgManager.createElement('path', {
             d: `M ${x1} ${y1} L ${x2} ${y2}`,
             stroke: color,
@@ -53,9 +49,8 @@ export class GuidelineDrawer {
         });
         svg.appendChild(line);
 
-        // Draw marker circle
-        const markerCx = isVertical ? x1 : 12;
-        const markerCy = isVertical ? 12 : y1;
+        const markerCx = isVertical ? x1 : baseX + 12;
+        const markerCy = isVertical ? baseY + 12 : y1;
         const marker = this.svgManager.createCircle(markerCx, markerCy, 4, color);
         svg.appendChild(marker);
     }

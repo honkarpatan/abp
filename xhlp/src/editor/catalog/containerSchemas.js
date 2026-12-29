@@ -2,41 +2,16 @@
  * Container attribute schemas with inheritance (`extends`) and `childRule` validation.
  * Covers every container and ConstraintLayout helper listed in ABP_EDITOR_PANELS_SPEC.md §2.1.
  */
+import { VIEW_CORE_ATTRS, VIEW_GROUP_EXTRA_ATTRS } from './viewCoreAttrs.js';
+
 export const CONTAINER_SCHEMAS = {
     View: {
         extends: null,
-        attrs: {
-            id: { type: 'id', section: 'common', doc: 'Unique view identifier (@+id/...)' },
-            layout_width: { type: 'dimenMode', section: 'common', quick: true, values: ['wrap_content', 'match_parent', '0dp'], doc: 'View width mode or dp' },
-            layout_height: { type: 'dimenMode', section: 'common', quick: true, values: ['wrap_content', 'match_parent', '0dp'], doc: 'View height mode or dp' },
-            background: { type: 'colorOrDrawable', section: 'common', doc: 'Background color or drawable' },
-            visibility: { type: 'enum', values: ['visible', 'invisible', 'gone'], section: 'common', quick: true },
-            alpha: { type: 'float', min: 0, max: 1, step: 0.05, section: 'common' },
-            elevation: { type: 'dimen', section: 'common' },
-            padding: { type: 'dimen', section: 'common' },
-            paddingStart: { type: 'dimen', section: 'common', advanced: true },
-            paddingEnd: { type: 'dimen', section: 'common', advanced: true },
-            paddingTop: { type: 'dimen', section: 'common', advanced: true },
-            paddingBottom: { type: 'dimen', section: 'common', advanced: true },
-            layout_margin: { type: 'dimen', section: 'common' },
-            layout_marginStart: { type: 'dimen', section: 'common', advanced: true },
-            layout_marginEnd: { type: 'dimen', section: 'common', advanced: true },
-            layout_marginTop: { type: 'dimen', section: 'common', advanced: true },
-            layout_marginBottom: { type: 'dimen', section: 'common', advanced: true },
-            clickable: { type: 'bool', section: 'common', advanced: true },
-            focusable: { type: 'bool', section: 'common', advanced: true },
-            enabled: { type: 'bool', section: 'common', advanced: true },
-            contentDescription: { type: 'string', section: 'common', advanced: true },
-            tag: { type: 'string', section: 'common', advanced: true },
-            style: { type: 'string', section: 'common', advanced: true },
-        },
+        attrs: { ...VIEW_CORE_ATTRS },
     },
     ViewGroup: {
         extends: 'View',
-        attrs: {
-            clipChildren: { type: 'bool', section: 'own', advanced: true },
-            clipToPadding: { type: 'bool', section: 'own', advanced: true },
-        },
+        attrs: { ...VIEW_GROUP_EXTRA_ATTRS },
     },
     LinearLayout: {
         extends: 'ViewGroup',

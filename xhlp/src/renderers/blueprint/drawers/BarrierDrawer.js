@@ -15,35 +15,31 @@ export class BarrierDrawer {
     /**
      * Draw barrier
      */
-    draw(svg, constraint, rootElement) {
+    draw(svg, constraint, rootElement, parentRect = null) {
         if (!constraint.isBarrier) return;
 
-        const parentW = rootElement.offsetWidth;
-        const parentH = rootElement.offsetHeight;
+        const baseX = parentRect ? parentRect.left : 0;
+        const baseY = parentRect ? parentRect.top : 0;
+        const parentW = parentRect ? parentRect.width : rootElement.offsetWidth;
+        const parentH = parentRect ? parentRect.height : rootElement.offsetHeight;
 
         let x1, y1, x2, y2;
         const isVertical = ['start', 'end', 'left', 'right'].includes(constraint.barrierDir);
 
         if (isVertical) {
-            // Vertical barrier
-            x1 = constraint.x;
-            y1 = 0;
-            x2 = constraint.x;
-            y2 = parentH;
+            x1 = baseX + constraint.x;
+            y1 = baseY;
+            x2 = baseX + constraint.x;
+            y2 = baseY + parentH;
         } else {
-            // Horizontal barrier
-            x1 = 0;
-            y1 = constraint.y;
-            x2 = parentW;
-            y2 = constraint.y;
+            x1 = baseX;
+            y1 = baseY + constraint.y;
+            x2 = baseX + parentW;
+            y2 = baseY + constraint.y;
         }
-
-        // 🔥 Log barrier info
-        LogManager.v('BarrierDrawer', `Drawing Barrier (${constraint.barrierDir}) at ${Math.round(isVertical ? x1 : y1)}px`);
 
         const color = this.colors.getBarrierColor();
 
-        // Draw dashed line
         const line = this.svgManager.createElement('path', {
             d: `M ${x1} ${y1} L ${x2} ${y2}`,
             stroke: color,
@@ -53,12 +49,11 @@ export class BarrierDrawer {
         });
         svg.appendChild(line);
 
-        // Draw directional marker (triangle)
         let markerPath;
         if (isVertical) {
-            markerPath = `M ${x1 - 4} 10 L ${x1 + 4} 10 L ${x1} 18 Z`;
+            markerPath = `M ${x1 - 4} ${baseY + 10} L ${x1 + 4} ${baseY + 10} L ${x1} ${baseY + 18} Z`;
         } else {
-            markerPath = `M 10 ${y1 - 4} L 10 ${y1 + 4} L 18 ${y1} Z`;
+            markerPath = `M ${baseX + 10} ${y1 - 4} L ${baseX + 10} ${y1 + 4} L ${baseX + 18} ${y1} Z`;
         }
 
         const marker = this.svgManager.createElement('path', {

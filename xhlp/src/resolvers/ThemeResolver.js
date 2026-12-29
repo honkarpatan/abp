@@ -8,8 +8,28 @@ export class ThemeResolver {
         this.resourceResolver = resourceResolver;
         this.currentThemeStyles = {};
         this.currentThemeName = '';
+        this._overlayStack = [];
         this.TAG = 'ThemeResolver';
         this.systemThemes = SystemThemes;
+    }
+
+    pushOverlay(styleRefOrMap) {
+        if (!styleRefOrMap) return false;
+        const overlay = typeof styleRefOrMap === 'string'
+            ? this.resolveStyleHierarchy(styleRefOrMap)
+            : styleRefOrMap;
+        if (!overlay || Object.keys(overlay).length === 0) return false;
+        this._overlayStack.push(overlay);
+        return true;
+    }
+
+    popOverlay() {
+        if (this._overlayStack.length > 0) this._overlayStack.pop();
+    }
+
+    getActiveThemeStyles() {
+        if (!this._overlayStack.length) return this.currentThemeStyles;
+        return Object.assign({}, this.currentThemeStyles, ...this._overlayStack);
     }
 
     _getSystemTheme(styleName) {
@@ -42,7 +62,8 @@ export class ThemeResolver {
             .replace(/^\?android:/, '')
             .replace(/^\?/, '');
 
-        const pool = extraOverlay ? { ...this.currentThemeStyles, ...extraOverlay } : this.currentThemeStyles;
+        const activeTheme = this.getActiveThemeStyles();
+        const pool = extraOverlay ? { ...activeTheme, ...extraOverlay } : activeTheme;
         let val = pool[attrName] ?? pool[`android:${attrName}`];
         if (!val) {
             const fallbackPool = this._getSystemTheme(this.currentThemeName) || SystemThemes['Theme.MaterialComponents.DayNight.NoActionBar'];

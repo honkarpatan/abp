@@ -57,7 +57,11 @@ export class GeometryHelper {
         }
         
         const targetElement = rootElement.querySelector(`[id="${targetId}"]`);
-        return targetElement ? this.getRelativeRect(targetElement, rootElement, scaleX, scaleY) : null;
+        if (!targetElement) return null;
+        if (targetElement.style?.display === 'none') return null;
+        const e = targetElement.getBoundingClientRect();
+        if (e.width === 0 && e.height === 0 && e.left === 0 && e.top === 0) return null;
+        return this.getRelativeRect(targetElement, rootElement, scaleX, scaleY);
     }
 
     /**

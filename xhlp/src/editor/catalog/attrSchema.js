@@ -1,122 +1,119 @@
 /**
  * Data-driven attribute schema resolver with inheritance, parent-driven `layout_*`
- * attributes, `quick` row extraction, section grouping, and childRule metadata.
+ * attributes, `quick` row extraction, section grouping (including `transform`), and childRule metadata.
  */
 import { CONTAINER_SCHEMAS } from './containerSchemas.js';
 import { LAYOUT_PARENT_SCHEMAS } from './layoutParentSchemas.js';
+import { MATERIAL_PARENT_SCHEMAS } from './materialParentSchemas.js';
 import { WIDGET_SCHEMAS, DESIGN_TOOLS_ATTRS } from './widgetSchemas.js';
+
+const MERGED_PARENT_SCHEMAS = {};
+for (const src of [LAYOUT_PARENT_SCHEMAS, MATERIAL_PARENT_SCHEMAS]) {
+    for (const [k, v] of Object.entries(src)) {
+        MERGED_PARENT_SCHEMAS[k] = { ...(MERGED_PARENT_SCHEMAS[k] || {}), ...v };
+    }
+}
 
 export const ATTR_SCHEMAS = {
     ...CONTAINER_SCHEMAS,
     ...WIDGET_SCHEMAS,
-    ...LAYOUT_PARENT_SCHEMAS,
+    ...MERGED_PARENT_SCHEMAS,
 };
 
 function shortTagName(tag) {
     if (!tag) return 'View';
     const raw = String(tag).trim();
-    if (!raw) return 'View';
-    return raw.split('.').pop();
+    return raw ? raw.split('.').pop() : 'View';
 }
+
+const FALLBACK_MATCHERS = [
+    ['ConstraintLayout', 'ConstraintLayout'], ['MotionLayout', 'MotionLayout'],
+    ['NestedScrollView', 'NestedScrollView'], ['HorizontalScrollView', 'HorizontalScrollView'],
+    ['ScrollView', 'ScrollView'], ['MaterialCardView', 'MaterialCardView'], ['CardView', 'CardView'],
+    ['RecyclerView', 'RecyclerView'], ['CoordinatorLayout', 'CoordinatorLayout'],
+    ['AppBarLayout', 'AppBarLayout'], ['CollapsingToolbarLayout', 'CollapsingToolbarLayout'],
+    ['BottomNavigationView', 'BottomNavigationView'], ['NavigationRailView', 'NavigationRailView'],
+    ['NavigationView', 'NavigationView'], ['DrawerLayout', 'DrawerLayout'],
+    ['TabLayout', 'TabLayout'], ['ViewPager', 'ViewPager2'],
+    ['ChipGroup', 'ChipGroup'], ['Chip', 'Chip'], ['TextInputLayout', 'TextInputLayout'],
+    ['TextInputEditText', 'EditText'], ['LinearProgressIndicator', 'LinearProgressIndicator'],
+    ['CircularProgressIndicator', 'CircularProgressIndicator'], ['MaterialDivider', 'MaterialDivider'],
+    ['ExtendedFloatingActionButton', 'ExtendedFloatingActionButton'],
+    ['FloatingActionButton', 'FloatingActionButton'], ['MaterialButtonToggleGroup', 'MaterialButtonToggleGroup'],
+    ['MaterialButton', 'MaterialButton'], ['BottomAppBar', 'BottomAppBar'], ['SearchBar', 'SearchBar'],
+    ['SearchView', 'SearchView'], ['Toolbar', 'Toolbar'], ['LinearLayout', 'LinearLayout'],
+    ['RelativeLayout', 'RelativeLayout'], ['FrameLayout', 'FrameLayout'], ['GridLayout', 'GridLayout'],
+    ['TableRow', 'TableRow'], ['TableLayout', 'TableLayout'], ['RadioGroup', 'RadioGroup'],
+    ['RangeSlider', 'RangeSlider'], ['Slider', 'Slider'], ['ShapeableImageView', 'ShapeableImageView'],
+    ['ImageFilterButton', 'ImageFilterButton'], ['ImageFilterView', 'ImageFilterView'],
+    ['FragmentContainerView', 'FragmentContainerView'], ['SwipeRefreshLayout', 'SwipeRefreshLayout'],
+    ['AutoCompleteTextView', 'AutoCompleteTextView'], ['CheckedTextView', 'CheckedTextView'],
+    ['EditText', 'EditText'], ['TextView', 'TextView'], ['ImageButton', 'ImageButton'],
+    ['ImageView', 'ImageView'], ['ToggleButton', 'ToggleButton'], ['Button', 'Button'],
+    ['CheckBox', 'CheckBox'], ['RadioButton', 'RadioButton'], ['Switch', 'Switch'],
+    ['SeekBar', 'SeekBar'], ['RatingBar', 'RatingBar'], ['ProgressBar', 'ProgressBar'],
+];
 
 function resolveSchemaEntry(name) {
     const short = shortTagName(name);
     if (ATTR_SCHEMAS[short]) return short;
-    if (short.includes('ConstraintLayout')) return 'ConstraintLayout';
-    if (short.includes('MotionLayout')) return 'MotionLayout';
-    if (short.includes('NestedScrollView')) return 'NestedScrollView';
-    if (short.includes('HorizontalScrollView')) return 'HorizontalScrollView';
-    if (short.includes('ScrollView')) return 'ScrollView';
-    if (short.includes('MaterialCardView')) return 'MaterialCardView';
-    if (short.includes('CardView')) return 'CardView';
-    if (short.includes('RecyclerView')) return 'RecyclerView';
-    if (short.includes('CoordinatorLayout')) return 'CoordinatorLayout';
-    if (short.includes('AppBarLayout')) return 'AppBarLayout';
-    if (short.includes('CollapsingToolbarLayout')) return 'CollapsingToolbarLayout';
-    if (short.includes('BottomNavigationView')) return 'BottomNavigationView';
-    if (short.includes('DrawerLayout')) return 'DrawerLayout';
-    if (short.includes('TabLayout')) return 'TabLayout';
-    if (short.includes('ViewPager')) return 'ViewPager2';
-    if (short.includes('LinearLayout')) return 'LinearLayout';
-    if (short.includes('RelativeLayout')) return 'RelativeLayout';
-    if (short.includes('FrameLayout')) return 'FrameLayout';
-    if (short.includes('GridLayout')) return 'GridLayout';
-    if (short.includes('TableRow')) return 'TableRow';
-    if (short.includes('TableLayout')) return 'TableLayout';
-    if (short.includes('Toolbar')) return 'Toolbar';
-    if (short.includes('TextInputEditText')) return 'EditText';
-    if (short.includes('MaterialButton')) return 'MaterialButton';
-    if (short.includes('Button')) return 'Button';
-    if (short.includes('EditText')) return 'EditText';
-    if (short.includes('TextView')) return 'TextView';
-    if (short.includes('ImageView')) return 'ImageView';
-    if (short.includes('ImageButton')) return 'ImageButton';
-    if (short.includes('CheckBox')) return 'CheckBox';
-    if (short.includes('Switch')) return 'Switch';
-    if (short.includes('ProgressBar')) return 'ProgressBar';
-    if (short.includes('SeekBar')) return 'SeekBar';
-    if (short.includes('RatingBar')) return 'RatingBar';
-    if (short.includes('Slider')) return 'Slider';
+    for (const [needle, target] of FALLBACK_MATCHERS) {
+        if (short.includes(needle)) return target;
+    }
     return 'View';
 }
 
+const APP_PREFIX_EXACT = new Set([
+    'constraint_referenced_ids', 'barrierDirection', 'barrierMargin', 'barrierAllowsGoneWidgets',
+    'cardBackgroundColor', 'cardCornerRadius', 'cardElevation', 'cardUseCompatPadding',
+    'cardPreventCornerOverlap', 'cardMaxElevation', 'strokeColor', 'strokeWidth', 'rippleColor',
+    'cornerRadius', 'icon', 'iconSize', 'iconPadding', 'iconTint', 'iconGravity', 'srcCompat',
+    'contentScrim', 'liftOnScroll', 'tabMode', 'tabGravity', 'tabIndicatorColor', 'tabTextColor',
+    'tabSelectedTextColor', 'menu', 'labelVisibilityMode', 'itemIconTint', 'itemTextColor',
+    'itemBackground', 'itemIconPadding', 'itemHorizontalPadding', 'itemMinHeight', 'headerLayout',
+    'layoutManager', 'spanCount', 'reverseLayout', 'stackFromEnd', 'layoutDescription',
+    'currentState', 'motionProgress', 'valueFrom', 'valueTo', 'stepSize', 'thumbColor',
+    'thumbRadius', 'trackColorActive', 'trackColorInactive', 'trackHeight', 'tickVisible',
+    'labelBehavior', 'minSeparation', 'indicatorColor', 'trackColor', 'trackThickness',
+    'trackCornerRadius', 'indicatorSize', 'indicatorInset', 'indicatorDirectionCircular',
+    'indeterminateAnimationType', 'showAnimationBehavior', 'hideAnimationBehavior',
+    'dividerColor', 'dividerThickness', 'dividerInsetStart', 'dividerInsetEnd', 'lastItemDecorated',
+    'fabSize', 'fabCustomSize', 'fabAlignmentMode', 'fabAnimationMode', 'fabCradleMargin',
+    'fabCradleRoundedCornerRadius', 'hideOnScroll', 'menuAlignmentMode', 'maxImageSize',
+    'borderWidth', 'ensureMinTouchTargetSize', 'extendStrategy', 'collapsedSize', 'chipBackgroundColor',
+    'chipStrokeColor', 'chipStrokeWidth', 'chipCornerRadius', 'chipIcon', 'chipIconTint',
+    'chipIconVisible', 'chipIconSize', 'closeIcon', 'closeIconVisible', 'closeIconTint',
+    'checkedIcon', 'checkedIconVisible', 'checkedIconTint', 'chipMinHeight', 'chipStartPadding',
+    'chipEndPadding', 'chipSpacing', 'chipSpacingHorizontal', 'chipSpacingVertical', 'singleSelection',
+    'selectionRequired', 'checkedChip', 'checkedButton', 'boxBackgroundMode', 'boxBackgroundColor',
+    'boxStrokeColor', 'boxStrokeWidth', 'boxStrokeWidthFocused', 'boxCornerRadiusTopStart',
+    'boxCornerRadiusTopEnd', 'boxCornerRadiusBottomStart', 'boxCornerRadiusBottomEnd',
+    'startIconDrawable', 'startIconTint', 'endIconMode', 'endIconDrawable', 'endIconTint',
+    'hintEnabled', 'hintTextColor', 'helperText', 'helperTextEnabled', 'errorEnabled',
+    'counterEnabled', 'counterMaxLength', 'prefixText', 'suffixText', 'placeholderText',
+    'passwordToggleEnabled', 'titleCentered', 'subtitleCentered', 'navigationIconTint',
+    'shapeAppearance', 'shapeAppearanceOverlay', 'thumbIcon', 'thumbIconTint', 'trackDecorationTint',
+    'errorShown', 'centerIfNoTextEnabled', 'defaultNavHost', 'navGraph', 'defaultMarginsEnabled',
+    'round', 'roundPercent', 'saturation', 'brightness', 'contrast', 'warmth', 'altSrc', 'crossfade',
+    'placeholder_emptyVisibility', 'autoSizeTextType', 'autoSizeMinTextSize', 'autoSizeMaxTextSize',
+    'autoSizeStepGranularity', 'firstBaselineToTopHeight', 'lastBaselineToBottomHeight', 'lineHeight',
+    'fontVariationSettings', 'textAllCaps', 'constraintSet', 'layout_optimizationLevel',
+    'contentPadding', 'insetLeft', 'insetRight', 'menuGravity',
+]);
+
+const APP_PREFIX_START = [
+    'layout_constraint', 'layout_constrained', 'layout_goneMargin', 'layout_scrollFlags',
+    'layout_collapseMode', 'layout_collapseParallax', 'layout_behavior', 'layout_anchor',
+    'layout_insetEdge', 'layout_dodgeInsetEdges', 'layout_keyline', 'flow_',
+];
+
 function getAttrPrefix(name, section) {
-    if (name.startsWith('tools:')) return name;
-    if (name.startsWith('app:') || name.startsWith('android:')) return name;
+    if (name.startsWith('tools:') || name.startsWith('app:') || name.startsWith('android:')) return name;
     if (section === 'design') return `tools:${name}`;
-    if (
-        name.startsWith('layout_constraint') ||
-        name.startsWith('layout_constrained') ||
-        name.startsWith('layout_goneMargin') ||
-        name.startsWith('layout_scrollFlags') ||
-        name.startsWith('layout_collapseMode') ||
-        name.startsWith('layout_behavior') ||
-        name.startsWith('layout_anchor') ||
-        name.startsWith('flow_') ||
-        name === 'constraint_referenced_ids' ||
-        name === 'barrierDirection' ||
-        name === 'barrierMargin' ||
-        name === 'cardBackgroundColor' ||
-        name === 'cardCornerRadius' ||
-        name === 'cardElevation' ||
-        name === 'cardUseCompatPadding' ||
-        name === 'cardPreventCornerOverlap' ||
-        name === 'cardMaxElevation' ||
-        name === 'strokeColor' ||
-        name === 'strokeWidth' ||
-        name === 'rippleColor' ||
-        name === 'cornerRadius' ||
-        name === 'icon' ||
-        name === 'iconGravity' ||
-        name === 'srcCompat' ||
-        name === 'contentScrim' ||
-        name === 'liftOnScroll' ||
-        name === 'tabMode' ||
-        name === 'tabGravity' ||
-        name === 'tabIndicatorColor' ||
-        name === 'tabTextColor' ||
-        name === 'tabSelectedTextColor' ||
-        name === 'menu' ||
-        name === 'labelVisibilityMode' ||
-        name === 'itemIconTint' ||
-        name === 'itemTextColor' ||
-        name === 'layoutManager' ||
-        name === 'spanCount' ||
-        name === 'reverseLayout' ||
-        name === 'stackFromEnd' ||
-        name === 'layoutDescription' ||
-        name === 'valueFrom' ||
-        name === 'valueTo' ||
-        name === 'stepSize'
-    ) {
-        return `app:${name}`;
-    }
+    if (APP_PREFIX_EXACT.has(name) || APP_PREFIX_START.some((p) => name.startsWith(p))) return `app:${name}`;
     return `android:${name}`;
 }
 
-/**
- * Resolves full schema for a selected node given its parent tag.
- */
 export function getAttrSchemaForNode(tag, parentTag = null) {
     const key = resolveSchemaEntry(tag);
     const parentKey = parentTag ? resolveSchemaEntry(parentTag) : null;
@@ -157,6 +154,7 @@ export function getAttrSchemaForNode(tag, parentTag = null) {
 
     const ownList = Object.values(mergedOwn);
     const ownAttrs = ownList.filter((a) => a.section === 'own');
+    const transformAttrs = ownList.filter((a) => a.section === 'transform');
     const commonAttrs = ownList.filter((a) => a.section === 'common');
     const textAttrs = ownList.filter((a) => a.section === 'text');
     const designAttrs = [
@@ -175,6 +173,7 @@ export function getAttrSchemaForNode(tag, parentTag = null) {
     layoutAttrs.forEach(pushQuick);
     textAttrs.forEach(pushQuick);
     commonAttrs.forEach(pushQuick);
+    transformAttrs.forEach(pushQuick);
 
     const sections = [];
     if (layoutAttrs.length > 0 || parentKey === 'ConstraintLayout' || parentKey === 'MotionLayout') {
@@ -182,23 +181,13 @@ export function getAttrSchemaForNode(tag, parentTag = null) {
     }
     if (ownAttrs.length > 0) sections.push({ id: 'own', title: key, attrs: ownAttrs });
     if (textAttrs.length > 0) sections.push({ id: 'text', title: 'Text', attrs: textAttrs });
+    if (transformAttrs.length > 0) sections.push({ id: 'transform', title: 'Transforms', attrs: transformAttrs });
     sections.push({ id: 'common', title: 'Common', attrs: commonAttrs });
     sections.push({ id: 'design', title: 'Design (tools:)', attrs: designAttrs });
 
     return {
-        schemaKey: key,
-        parentSchemaKey: parentKey,
-        extendsChain,
-        childRule,
-        parentRule,
-        requires,
-        quickAttrs,
-        layoutAttrs,
-        ownAttrs,
-        textAttrs,
-        commonAttrs,
-        designAttrs,
-        sections,
-        allAttrs: [...layoutAttrs, ...ownAttrs, ...textAttrs, ...commonAttrs, ...designAttrs],
+        schemaKey: key, parentSchemaKey: parentKey, extendsChain, childRule, parentRule, requires,
+        quickAttrs, layoutAttrs, ownAttrs, textAttrs, transformAttrs, commonAttrs, designAttrs, sections,
+        allAttrs: [...layoutAttrs, ...ownAttrs, ...textAttrs, ...transformAttrs, ...commonAttrs, ...designAttrs],
     };
 }

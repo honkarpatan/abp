@@ -14,5 +14,8 @@ export {
     normalizeFSAdapter,
     buildHtmlDocument,
     ENGINE_STYLES,
-    getEngineStyles
+    getEngineStyles,
+    MeasureSpec,
+    MeasureSpecMode,
+    ResourceQualifierResolver
 } from './index.js';

@@ -203,7 +203,7 @@ export class TextMeasurer {
         }
 
         this.fontMap = {
-            'sans-serif': 'Roboto, "Noto Sans", sans-serif',
+            'sans-serif': 'Roboto, sans-serif',
             'sans-serif-medium': 'Roboto Medium, "Noto Sans Medium", sans-serif',
             'sans-serif-light': 'Roboto Light, "Noto Sans Light", sans-serif',
             'sans-serif-thin': 'Roboto Thin, "Noto Sans Thin", sans-serif',
@@ -287,8 +287,40 @@ export class TextMeasurer {
             }
             const baseRatio = this.charWidthRatioMap[rawFamily] || 0.52;
             const boldFactor = isBold ? 1.06 : 1.0;
-            const extraSpacing = letterSpacing * textSize * Math.max(0, str.length - 1);
-            return Math.ceil((str.length * textSize * baseRatio * boldFactor) + extraSpacing);
+            const clusters = this._segmentGraphemes(str);
+            let units = 0;
+            for (const g of clusters) {
+                const cp = g.codePointAt(0) || 0;
+                // Zero-width / pure combining marks
+                if (cp === 0x200B || cp === 0x200C || cp === 0x200D || cp === 0xFEFF) continue;
+                // Emoji / pictographic clusters (e.g. 🚀, 👨‍👩‍👧‍👦)
+                if (cp >= 0x1F000 || (cp >= 0x2600 && cp <= 0x27BF)) {
+                    units += 1.0 / baseRatio;
+                // CJK / fullwidth characters
+                } else if (
+                    (cp >= 0x2E80 && cp <= 0x9FFF)
+                    || (cp >= 0xAC00 && cp <= 0xD7AF)
+                    || (cp >= 0xF900 && cp <= 0xFAFF)
+                    || (cp >= 0xFF00 && cp <= 0xFFEF)
+                ) {
+                    units += 0.98 / baseRatio;
+                // Indic / Bengali / Devanagari / Tamil / Telugu conjunct clusters
+                } else if (cp >= 0x0900 && cp <= 0x0DFF) {
+                    units += g.length > 2 ? 1.25 : 1.05;
+                // Arabic / Hebrew RTL scripts
+                } else if (
+                    (cp >= 0x0590 && cp <= 0x05FF)
+                    || (cp >= 0x0600 && cp <= 0x06FF)
+                    || (cp >= 0x0750 && cp <= 0x077F)
+                    || (cp >= 0xFB50 && cp <= 0xFEFF)
+                ) {
+                    units += 0.92;
+                } else {
+                    units += 1.0;
+                }
+            }
+            const extraSpacing = letterSpacing * textSize * Math.max(0, clusters.length - 1);
+            return Math.ceil((units * textSize * baseRatio * boldFactor) + extraSpacing);
         };
 
         const paragraphs = processedText.split('\n');
@@ -408,26 +440,46 @@ export class TextMeasurer {
     }
 
     _resolveFontFamily(attrs) {
-        const family = attrs.fontFamily || attrs.typeface || 'sans-serif';
-        const cleanFamily = family.replace('@font/', '');
+        const family = this._getAttr(attrs, 'fontFamily') || this._getAttr(attrs, 'typeface') || 'sans-serif';
+        const cleanFamily = String(family).replace('@font/', '');
         return this.fontMap[cleanFamily] || this.fontMap['sans-serif'];
     }
 
     _resolvePadding(attrs) {
-        const p = this._parsePx(attrs.padding);
-        const pH = this._parsePx(attrs.paddingHorizontal);
-        const pV = this._parsePx(attrs.paddingVertical);
+        const parseOpt = (val) => {
+            if (val === undefined || val === null || val === '') return null;
+            const px = parseFloat(this.converter.parse(String(val)));
+            return Number.isFinite(px) && px >= 0 ? px : null;
+        };
+        const p = parseOpt(this._getAttr(attrs, 'padding')) ?? 0;
+        const pH = parseOpt(this._getAttr(attrs, 'paddingHorizontal'));
+        const pV = parseOpt(this._getAttr(attrs, 'paddingVertical'));
         return {
-            left: this._parsePx(attrs.paddingLeft || attrs.paddingStart) || pH || p,
-            right: this._parsePx(attrs.paddingRight || attrs.paddingEnd) || pH || p,
-            top: this._parsePx(attrs.paddingTop) || pV || p,
-            bottom: this._parsePx(attrs.paddingBottom) || pV || p
+            left: parseOpt(this._getAttr(attrs, 'paddingLeft') || this._getAttr(attrs, 'paddingStart')) ?? pH ?? p,
+            right: parseOpt(this._getAttr(attrs, 'paddingRight') || this._getAttr(attrs, 'paddingEnd')) ?? pH ?? p,
+            top: parseOpt(this._getAttr(attrs, 'paddingTop')) ?? pV ?? p,
+            bottom: parseOpt(this._getAttr(attrs, 'paddingBottom')) ?? pV ?? p
         };
     }
 
     _parsePx(val) {
         if (!val) return 0;
         return parseFloat(this.converter.parse(val)) || 0;
+    }
+
+    _segmentGraphemes(str) {
+        if (!str) return [];
+        if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+            try {
+                if (!this._graphemeSegmenter) {
+                    this._graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+                }
+                return Array.from(this._graphemeSegmenter.segment(str), (s) => s.segment);
+            } catch (_) {
+                // Fallback below
+            }
+        }
+        return str.match(/\P{M}\p{M}*|\p{M}/gu) || Array.from(str);
     }
 
     registerFont(name, cssFamily) {

@@ -75,13 +75,15 @@ export class DimensionEstimator {
             const gravity = this.helper.getAttr(attr, 'gravity') || '';
             const isButton = type.includes('Button');
             const isCenterVertical = gravity.includes('center') || gravity.includes('center_vertical') || isButton;
+            const includeFontPadding = this.helper.getAttr(merged, 'includeFontPadding') !== 'false';
+            const fontPadOffset = includeFontPadding ? (textSize * 0.08) : 0;
             
             let baseline;
             if (isCenterVertical) {
                 const ascent = textSize * 0.75; 
                 baseline = (containerH / 2) + (ascent / 2); 
             } else {
-                baseline = pt + (textSize * 0.75);
+                baseline = pt + (textSize * 0.75) + fontPadOffset;
             }
             return baseline;
         }
@@ -261,6 +263,32 @@ export class DimensionEstimator {
         return Math.min(Math.max(0, Math.ceil(measuredW)), this.solver.parentW);
     }
 
+    _estimateChildWidthForParent(node, parentW) {
+        const attr = node.attributes || {};
+        const wAttr = this.helper.getAttr(attr, 'layout_width');
+        const availW = parentW > 0 ? parentW : this.solver.parentW;
+        if (wAttr && wAttr !== 'wrap_content' && wAttr !== 'match_parent' && wAttr !== '0dp' && wAttr !== 'match_constraint') {
+            return this.helper.parsePx(wAttr) || availW;
+        }
+        const wp = this.helper.getAttr(attr, 'layout_constraintWidth_percent');
+        if (wp && (wAttr === '0dp' || wAttr === 'match_constraint')) {
+            return Math.max(0, availW * parseFloat(wp));
+        }
+        return availW;
+    }
+
+    _parseRatio(ratioStr) {
+        if (!ratioStr) return NaN;
+        const parts = String(ratioStr).split(',');
+        const val = (parts.length > 1 ? parts[1] : parts[0]).trim();
+        if (val.includes(':')) {
+            const [a, b] = val.split(':').map(parseFloat);
+            return b > 0 && Number.isFinite(a) ? a / b : NaN;
+        }
+        const num = parseFloat(val);
+        return Number.isFinite(num) && num > 0 ? num : NaN;
+    }
+
     estimateHeight(node, calculatedWidth) {
         const type = node.type.split('.').pop();
         const id = this.helper.getId(node);
@@ -272,8 +300,17 @@ export class DimensionEstimator {
 
         // Use explicit height if available
         const hAttr = this.helper.getAttr(attr, 'layout_height');
-        if (hAttr && hAttr !== 'wrap_content' && hAttr !== 'match_parent' && hAttr !== '0dp') {
+        if (hAttr && hAttr !== 'wrap_content' && hAttr !== 'match_parent' && hAttr !== '0dp' && hAttr !== 'match_constraint') {
             return this.helper.parsePx(hAttr);
+        }
+
+        // Resolve 0dp ratio height when width is known (supports recursive wrap_content parents)
+        if (hAttr === '0dp' || hAttr === 'match_constraint') {
+            const ratio = this._parseRatio(this.helper.getAttr(attr, 'layout_constraintDimensionRatio'));
+            if (Number.isFinite(ratio) && ratio > 0) {
+                const effW = this._estimateChildWidthForParent(node, calculatedWidth);
+                if (effW > 0) return Math.ceil(effW / ratio);
+            }
         }
 
         // Min Height for controls
@@ -316,9 +353,45 @@ export class DimensionEstimator {
             const pt = this.helper.parsePx(this.helper.getAttr(attr, 'paddingTop')) || pV || cp || p;
             const pb = this.helper.parsePx(this.helper.getAttr(attr, 'paddingBottom')) || pV || cp || p;
 
+            if (type === 'GridLayout') {
+                const colCount = Math.max(1, parseInt(this.helper.getAttr(attr, 'columnCount') || '1', 10) || 1);
+                const visibleChildren = node.children.filter((c) => c !== node && this.helper.getAttr(c.attributes, 'visibility') !== 'gone');
+                const rowHeights = new Map();
+                let cursor = 0;
+                visibleChildren.forEach((child) => {
+                    const ca = child.attributes || {};
+                    const childW = this._estimateChildWidthForParent(child, calculatedWidth);
+                    const childH = this.estimateHeight(child, childW);
+                    const m = this.helper.parsePx(this.helper.getAttr(ca, 'layout_margin')) || 0;
+                    const mV = this.helper.parsePx(this.helper.getAttr(ca, 'layout_marginVertical')) || 0;
+                    const mt = this.helper.parsePx(this.helper.getAttr(ca, 'layout_marginTop')) || mV || m;
+                    const mb = this.helper.parsePx(this.helper.getAttr(ca, 'layout_marginBottom')) || mV || m;
+                    const actualChildH = childH + mt + mb;
+                    const explicitRow = this.helper.getAttr(ca, 'layout_row');
+                    const rowSpan = Math.max(1, parseInt(this.helper.getAttr(ca, 'layout_rowSpan') || '1', 10) || 1);
+                    const colSpan = Math.max(1, parseInt(this.helper.getAttr(ca, 'layout_columnSpan') || '1', 10) || 1);
+                    const row = explicitRow !== undefined && explicitRow !== null && explicitRow !== ''
+                        ? parseInt(explicitRow, 10) || 0
+                        : Math.floor(cursor / colCount);
+                    cursor += colSpan;
+                    if (rowSpan === 1) {
+                        rowHeights.set(row, Math.max(rowHeights.get(row) || 0, actualChildH));
+                    } else {
+                        const perRow = actualChildH / rowSpan;
+                        for (let r = row; r < row + rowSpan; r++) {
+                            rowHeights.set(r, Math.max(rowHeights.get(r) || 0, perRow));
+                        }
+                    }
+                });
+                let gridH = 0;
+                rowHeights.forEach((rh) => { gridH += rh; });
+                return Math.max(20, Math.ceil(gridH + pt + pb));
+            }
+
             node.children.forEach(child => {
                 if (child !== node && this.helper.getAttr(child.attributes, 'visibility') !== 'gone') {
-                    const childH = this.estimateHeight(child, calculatedWidth);
+                    const childW = this._estimateChildWidthForParent(child, calculatedWidth);
+                    const childH = this.estimateHeight(child, childW);
                     const m = this.helper.parsePx(this.helper.getAttr(child.attributes, 'layout_margin')) || 0;
                     const mV = this.helper.parsePx(this.helper.getAttr(child.attributes, 'layout_marginVertical')) || 0;
                     const mt = this.helper.parsePx(this.helper.getAttr(child.attributes, 'layout_marginTop')) || mV || m;

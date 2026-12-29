@@ -23,7 +23,8 @@ export class ManifestParser {
         ];
         for (const candidate of candidates) {
             try {
-                if (await fs.exists(candidate)) {
+                const exists = await fs.exists(candidate).catch(() => false);
+                if (exists || fs.name === 'acode') {
                     const content = String((await fs.readFile(candidate, 'utf-8')) || '');
                     if (content) return content;
                 }

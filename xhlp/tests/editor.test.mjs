@@ -111,3 +111,31 @@ test('insertChildAt, moveNodeTo, and removeNode preserve sibling order', () => {
     const map3 = buildSourceMap(removed);
     assert.equal(map3.root.children.map((c) => c.id).join(','), 'title,logo');
 });
+
+test('setAttr formats only the modified opening tag onto indented lines without touching siblings', () => {
+    const src = `<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">\n    <Button android:id="@+id/b1" android:layout_width="wrap_content" />\n    <TextView android:id="@+id/t_keep" android:text="Stay one line" />\n</LinearLayout>`;
+    const next = setAttr(src, '0.0', 'android:background', '@drawable/btn_bg');
+    assert.equal(
+        next,
+        `<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">\n    <Button\n        android:id="@+id/b1"\n        android:layout_width="wrap_content"\n        android:background="@drawable/btn_bg" />\n    <TextView android:id="@+id/t_keep" android:text="Stay one line" />\n</LinearLayout>`
+    );
+
+    // Adding an app:* attribute directly on root must not overlap or duplicate xmlns:app
+    const onRoot = setAttr(src, '0', 'app:cardCornerRadius', '12dp');
+    assert.equal((onRoot.match(/xmlns:app=/g) || []).length, 1);
+    assert.ok(onRoot.includes('\n    xmlns:app="http://schemas.android.com/apk/res-auto"'));
+    assert.ok(onRoot.includes('\n    app:cardCornerRadius="12dp"'));
+    // Untouched child stays byte-identical
+    assert.ok(onRoot.includes('    <TextView android:id="@+id/t_keep" android:text="Stay one line" />'));
+});
+
+test('insertChildAt formats single-line inserted snippets onto indented lines', () => {
+    const src = `<LinearLayout\n    xmlns:android="http://schemas.android.com/apk/res/android"\n    android:layout_width="match_parent"\n    android:layout_height="match_parent">\n</LinearLayout>`;
+    const snippet = `<View android:id="@+id/v1" android:layout_width="match_parent" android:layout_height="1dp" />`;
+    const next = insertChildAt(src, '0', snippet, -1);
+    assert.equal(
+        next,
+        `<LinearLayout\n    xmlns:android="http://schemas.android.com/apk/res/android"\n    android:layout_width="match_parent"\n    android:layout_height="match_parent">\n    <View\n        android:id="@+id/v1"\n        android:layout_width="match_parent"\n        android:layout_height="1dp" />\n</LinearLayout>`
+    );
+});
+

@@ -6,7 +6,7 @@ import { cleanId, escapeAttr, patchRootElement } from '../../utils/htmlUtils.js'
 export class RelativeLayout extends ViewGroup {
     constructor(resolver) {
         super(resolver);
-        this.solver = new RelativeSolver();
+        this.solver = new RelativeSolver(resolver);
     }
 
     render(node, renderChildCallback, parentType) {
@@ -108,9 +108,10 @@ export class RelativeLayout extends ViewGroup {
         if (isWrapContentW) {
             let maxRight = 0;
             solvedStyles.forEach(s => {
-                const styleLeft = s.css.match(/left:\s*([\d.]+)px/);
-                const leftVal = styleLeft ? parseFloat(styleLeft[1]) : 0;
-                const right = leftVal + (s.width || 0);
+                const m = s.margins || { left: 0, right: 0 };
+                const right = (s.centerX || s.anchorRight)
+                    ? (pl + m.left + (s.width || 0) + m.right)
+                    : ((s.x || 0) + (s.width || 0) + m.right);
                 if (right > maxRight) maxRight = right;
             });
             cssWidth = `${Math.ceil(maxRight + pr)}px !important`;
@@ -122,12 +123,13 @@ export class RelativeLayout extends ViewGroup {
         if (isWrapContent) {
             let maxBottom = 0;
             solvedStyles.forEach(s => {
-                const styleTop = s.css.match(/top:\s*([\d.]+)px/);
-                const topVal = styleTop ? parseFloat(styleTop[1]) : 0;
-                const bottom = topVal + s.height;
+                const m = s.margins || { top: 0, bottom: 0 };
+                const bottom = (s.centerY || s.anchorBottom)
+                    ? (pt + m.top + (s.height || 0) + m.bottom)
+                    : ((s.y || 0) + (s.height || 0) + m.bottom);
                 if (bottom > maxBottom) maxBottom = bottom;
             });
-            cssHeight = `${maxBottom + pb}px !important`;
+            cssHeight = `${Math.ceil(maxBottom + pb)}px !important`;
             LogManager.i(TAG, `wrap_content calculated height: ${maxBottom + pb}px`);
         } 
         else if (hAttr !== 'match_parent' && hAttr !== 'fill_parent') {

@@ -37,13 +37,20 @@ export class EditText extends TextView {
         const layoutH = getAttr(attr, 'layout_height');
         const autoMinH = (!insideTIL && (!layoutH || layoutH === 'wrap_content')) ? 'min-height: 44px;' : '';
 
+        const defaultPadding = insideTIL ? '2px 0' : (hasBg ? '8px 12px' : '8px 4px');
+        const defaultBorderBg = hasBg
+            ? ''
+            : (insideTIL
+                ? 'border: none; background-color: transparent;'
+                : `border: none; border-bottom: 1.5px solid ${tint}; background-color: transparent;`);
+
         const fieldStyle = `
+            padding: ${defaultPadding};
+            ${defaultBorderBg}
             ${baseStyle}
             display: block;
             ${widthRule}
-            ${(hasBg || insideTIL) ? 'border: none; background-color: transparent;' : `border: none; border-bottom: 1.5px solid ${tint}; background-color: transparent;`}
             outline: none;
-            padding: ${insideTIL ? '2px 0' : '8px 4px'};
             color: ${textColor};
             font-family: Roboto, sans-serif;
             font-size: ${fontSize};
@@ -54,7 +61,9 @@ export class EditText extends TextView {
 
         const placeholderStyle = `<style>.${uid}::placeholder{color:${hintColor} !important;opacity:1;text-align:${textAlign};}</style>`;
         const idAttr = viewId ? `id="${escapeAttr(viewId)}"` : '';
-        const focusEvent = `onfocus="this.style.borderBottomColor='${escapeAttr(tint)}'" onblur="this.style.borderBottomColor='#999999'"`;
+        const focusEvent = hasBg
+            ? ''
+            : `onfocus="this.style.borderBottomColor='${escapeAttr(tint)}'" onblur="this.style.borderBottomColor='#999999'"`;
 
         const drawableStart = getAttr(attr, 'drawableStart') || getAttr(attr, 'drawableLeft');
         const drawableEnd = getAttr(attr, 'drawableEnd') || getAttr(attr, 'drawableRight');

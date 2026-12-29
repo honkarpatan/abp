@@ -11,14 +11,16 @@ export class ScrollView extends BaseView {
         const attr = node.attributes;
         const baseStyle = await this.getBaseStyles(attr, parentType || 'ViewGroup');
 
-        const p = attr.padding;
-        const pl = this._parsePx(attr.paddingLeft || attr.paddingStart || p);
-        const pr = this._parsePx(attr.paddingRight || attr.paddingEnd || p);
-        const pt = this._parsePx(attr.paddingTop || p);
-        const pb = this._parsePx(attr.paddingBottom || p);
+        const p = getAttr(attr, 'padding');
+        const pH = getAttr(attr, 'paddingHorizontal');
+        const pV = getAttr(attr, 'paddingVertical');
+        const pl = this._parsePx(getAttr(attr, 'paddingLeft') || getAttr(attr, 'paddingStart') || pH || p);
+        const pr = this._parsePx(getAttr(attr, 'paddingRight') || getAttr(attr, 'paddingEnd') || pH || p);
+        const pt = this._parsePx(getAttr(attr, 'paddingTop') || pV || p);
+        const pb = this._parsePx(getAttr(attr, 'paddingBottom') || pV || p);
 
-        const innerWidth = (width || 360) - pl - pr;
-        const innerHeight = (height || 640) - pt - pb; 
+        const innerWidth = Math.max(0, (width || 360) - pl - pr);
+        const innerHeight = Math.max(0, (height || 640) - pt - pb);
 
         const overScroll = attr.overScrollMode || attr['android:overScrollMode'];
         let cssOverscroll = 'auto';

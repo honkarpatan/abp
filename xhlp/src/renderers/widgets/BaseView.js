@@ -48,10 +48,17 @@ export class BaseView {
             finalAttrs.layout_height = 'wrap_content';
         }
 
+        const localOverlay = nodeAttributes.__theme_overlay__ || finalAttrs.__theme_overlay__ || null;
         const viewId = finalAttrs['android:id'] || finalAttrs['id'] || 'NO_ID';
         // LogManager.v('View', `Processing attributes for ${viewId} (Parent: ${parentType})`);
 
-        const props = this.processor.process(finalAttrs, parentType);
+        const pushedOverlay = Boolean(localOverlay && this.resolver?.themeResolver?.pushOverlay?.(localOverlay));
+        let props;
+        try {
+            props = this.processor.process(finalAttrs, parentType);
+        } finally {
+            if (pushedOverlay) this.resolver.themeResolver.popOverlay();
+        }
 
         const style = {
             'box-sizing': 'border-box',
@@ -109,6 +116,8 @@ export class BaseView {
         if (props.left) style.left = props.left;
         if (props.right) style.right = props.right;
         if (props.transform) style.transform = props.transform;
+        if (props.transformOrigin) style['transform-origin'] = props.transformOrigin;
+        if (props.clipToOutline) style['overflow'] = 'hidden';
         
         if (props.opacity) style.opacity = props.opacity;
 
@@ -127,7 +136,7 @@ export class BaseView {
         }
         
         const clipChildren = getVal('clipChildren');
-        if (clipChildren === 'false') style['overflow'] = 'visible';
+        if (clipChildren === 'false' && !props.clipToOutline) style['overflow'] = 'visible';
 
         const layoutDir = getVal('layoutDirection');
         if (layoutDir === 'rtl') style.direction = 'rtl';
@@ -231,6 +240,13 @@ export class BaseView {
                 
                 if (drawable) {
                     this._applyDrawable(style, drawable);
+                    if (drawable.padding && !pAll) {
+                        const dp = drawable.padding;
+                        if (!pLeft && !pStart && !pH && dp.left > 0) style['padding-left'] = `${dp.left}px`;
+                        if (!pRight && !pEnd && !pH && dp.right > 0) style['padding-right'] = `${dp.right}px`;
+                        if (!pTop && !pV && dp.top > 0) style['padding-top'] = `${dp.top}px`;
+                        if (!pBottom && !pV && dp.bottom > 0) style['padding-bottom'] = `${dp.bottom}px`;
+                    }
                 } else {
                     LogManager.w('ResourceManager', `Drawable resolution failed for: ${bg.value}`);
                 }
@@ -269,24 +285,35 @@ export class BaseView {
         //  FIX: CIRCLE SHAPE PRESERVATION
         // ---------------------------------------------------------
         
-        const rawCss = style['__raw_css__'] || '';
+        let rawCss = style['__raw_css__'] || '';
+        const hasExplicitPadding = Boolean(pAll || pH || pV || pLeft || pRight || pTop || pBottom || pStart || pEnd);
+        if (hasExplicitPadding && rawCss.includes('padding')) {
+            if (pAll) rawCss = rawCss.replace(/padding(?:-(?:left|right|top|bottom))?\s*:[^;]+;?/gi, '');
+            else {
+                if (pLeft || pStart || pH) rawCss = rawCss.replace(/padding-left\s*:[^;]+;?/gi, '');
+                if (pRight || pEnd || pH) rawCss = rawCss.replace(/padding-right\s*:[^;]+;?/gi, '');
+                if (pTop || pV) rawCss = rawCss.replace(/padding-top\s*:[^;]+;?/gi, '');
+                if (pBottom || pV) rawCss = rawCss.replace(/padding-bottom\s*:[^;]+;?/gi, '');
+            }
+            style['__raw_css__'] = rawCss;
+        }
         
-        // Padding fix for raw CSS
-        if (rawCss.includes('padding')) {
-            const pMatch = rawCss.match(/padding:\s*([\d.]+)px/);
-            if (pMatch) style['padding'] = pMatch[1] + 'px';
+        // Padding fix for raw CSS (only when view does not explicitly override that side)
+        if (!pAll && rawCss.includes('padding')) {
+            const pMatch = rawCss.match(/(?:^|[;\s])padding:\s*([\d.]+)px/);
+            if (pMatch && !hasExplicitPadding) style['padding'] = pMatch[1] + 'px';
              
             const plMatch = rawCss.match(/padding-left:\s*([\d.]+)px/);
-            if (plMatch) style['padding-left'] = plMatch[1] + 'px';
+            if (plMatch && !pLeft && !pStart && !pH) style['padding-left'] = plMatch[1] + 'px';
              
             const ptMatch = rawCss.match(/padding-top:\s*([\d.]+)px/);
-            if (ptMatch) style['padding-top'] = ptMatch[1] + 'px';
+            if (ptMatch && !pTop && !pV) style['padding-top'] = ptMatch[1] + 'px';
              
             const prMatch = rawCss.match(/padding-right:\s*([\d.]+)px/);
-            if (prMatch) style['padding-right'] = prMatch[1] + 'px';
+            if (prMatch && !pRight && !pEnd && !pH) style['padding-right'] = prMatch[1] + 'px';
              
             const pbMatch = rawCss.match(/padding-bottom:\s*([\d.]+)px/);
-            if (pbMatch) style['padding-bottom'] = pbMatch[1] + 'px';
+            if (pbMatch && !pBottom && !pV) style['padding-bottom'] = pbMatch[1] + 'px';
         }
         
         // Check if border-radius is 50%

@@ -25,6 +25,41 @@ export class ShapeDrawable {
         return this.converter.parse(raw, this.resolver);
     }
 
+    getMetrics(shapeNode) {
+        if (!shapeNode || shapeNode.type !== 'shape') {
+            return { width: null, height: null, padding: null };
+        }
+        const children = shapeNode.children || [];
+        const sizeNode = children.find((c) => c.type === 'size');
+        const paddingNode = children.find((c) => c.type === 'padding');
+
+        let width = null;
+        let height = null;
+        if (sizeNode) {
+            const w = getAttr(sizeNode.attributes, 'width');
+            const h = getAttr(sizeNode.attributes, 'height');
+            if (w) width = parseFloat(this._dim(w)) || null;
+            if (h) height = parseFloat(this._dim(h)) || null;
+        }
+
+        let padding = null;
+        if (paddingNode) {
+            const pAttr = paddingNode.attributes || {};
+            const left = getAttr(pAttr, 'left');
+            const top = getAttr(pAttr, 'top');
+            const right = getAttr(pAttr, 'right');
+            const bottom = getAttr(pAttr, 'bottom');
+            padding = {
+                left: left ? parseFloat(this._dim(left)) || 0 : 0,
+                top: top ? parseFloat(this._dim(top)) || 0 : 0,
+                right: right ? parseFloat(this._dim(right)) || 0 : 0,
+                bottom: bottom ? parseFloat(this._dim(bottom)) || 0 : 0
+            };
+        }
+
+        return { width, height, padding };
+    }
+
     createStyle(shapeNode) {
         if (!shapeNode || shapeNode.type !== 'shape') return '';
 

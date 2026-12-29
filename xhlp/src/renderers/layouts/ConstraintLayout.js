@@ -253,7 +253,7 @@ export class ConstraintLayout extends BaseView {
             // Strip only root margin/width/height (not min-width/max-width or child SVG styles)
             const rootPatched = html.replace(/^(\s*<[a-zA-Z][\w-]*[^>]*?\sstyle=")([^"]*)(")/, (_, pre, existing, post) => {
                 const cleaned = existing
-                    .replace(/(^|;\s*)(margin[^:;]*|width|height)\s*:[^;]+;/gi, '$1');
+                    .replace(/(?:^|(?<=;))\s*(margin[^:;]*|width|height)\s*:[^;]*(?:;|$)/gi, '');
                 return `${pre}${cleaned}${post}`;
             });
 

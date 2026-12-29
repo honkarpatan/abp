@@ -236,8 +236,14 @@ test('PreviewEngine resets stale ConstraintLayout solver when rendering a pure R
         const res = await engine.render(xml, 412, 891);
         assert.equal(globalThis.window.__latestConstraintSolver, null);
         assert.match(res.html, /id="btnDraggable"/);
-        assert.match(res.html, /left:\s*1[56]\d(\.\d+)?px/);
-        assert.match(res.html, /top:\s*41\d(\.\d+)?px/);
+        assert.match(res.html, /left:\s*0px\s*!important/);
+        assert.match(res.html, /right:\s*0px\s*!important/);
+        assert.match(res.html, /top:\s*0px\s*!important/);
+        assert.match(res.html, /bottom:\s*0px\s*!important/);
+        assert.match(res.html, /margin-left:\s*auto\s*!important/);
+        assert.match(res.html, /margin-right:\s*auto\s*!important/);
+        assert.match(res.html, /margin-top:\s*auto\s*!important/);
+        assert.match(res.html, /margin-bottom:\s*auto\s*!important/);
 
         const bp = new BlueprintRenderer();
         bp.constraintData = new Map([['btnDraggable', { id: 'btnDraggable' }]]);

@@ -151,18 +151,22 @@ export class ChainSolver {
     }
 
     distributeChain(members, style, bias, orientation) {
-        let visibleMembers = members.filter(m => this.helper.getAttr(m.node.attributes, 'visibility') !== 'gone');
-        
-        if (visibleMembers.length === 0) {
+        const isHorizontal = orientation === 'horizontal';
+        const orderedMembers = (isHorizontal && this.solver.isRTL) ? [...members].reverse() : members;
+        const indexedVisible = [];
+        orderedMembers.forEach((m, origIdx) => {
+            if (this.helper.getAttr(m.node.attributes, 'visibility') !== 'gone') {
+                indexedVisible.push({ ...m, origIdx });
+            }
+        });
+
+        if (indexedVisible.length === 0) {
              LogManager.v(this.TAG, `Skipping ${orientation} chain (all members GONE).`);
              return;
         }
 
-        const isHorizontal = orientation === 'horizontal';
-        
-        // RTL Support (Reverse list, Invert Bias)
+        const visibleMembers = indexedVisible;
         if (isHorizontal && this.solver.isRTL) {
-            visibleMembers = visibleMembers.reverse();
             bias = 1.0 - bias;
             LogManager.v(this.TAG, `RTL Mode active: Reversed horizontal chain order.`);
         }
@@ -220,6 +224,11 @@ export class ChainSolver {
             }
         }
 
+        const startSide = isHorizontal ? 'layout_marginStart' : 'layout_marginTop';
+        const endSide = isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom';
+        const goneStartSide = isHorizontal ? 'layout_goneMarginStart' : 'layout_goneMarginTop';
+        const goneEndSide = isHorizontal ? 'layout_goneMarginEnd' : 'layout_goneMarginBottom';
+
         const getEdgeMargin = (nodeAttr, side) => {
             const mAll = this.helper.getAttr(nodeAttr, 'layout_margin');
             const mAxis = this.helper.getAttr(nodeAttr, isHorizontal ? 'layout_marginHorizontal' : 'layout_marginVertical');
@@ -230,14 +239,57 @@ export class ChainSolver {
             return this.helper.parsePx(primary || fallback || mAxis || mAll) || 0;
         };
 
-        // Apply Head/Tail Margins
-        const headMargin = getEdgeMargin(headNode.attributes, isHorizontal ? 'layout_marginStart' : 'layout_marginTop');
-        const tailMargin = getEdgeMargin(tailNode.attributes, isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom');
+        const getGoneEdgeMargin = (nodeAttr, side) => {
+            const primary = this.helper.getAttr(nodeAttr, side);
+            const fallback = isHorizontal
+                ? this.helper.getAttr(nodeAttr, side === 'layout_goneMarginStart' ? 'layout_goneMarginLeft' : 'layout_goneMarginRight')
+                : null;
+            const raw = primary ?? fallback;
+            return raw !== undefined && raw !== null ? (this.helper.parsePx(raw) || 0) : 0;
+        };
+
+        // Check if visible member i has GONE sibling(s) directly before or after it
+        const getLeadingGap = (i) => {
+            const m = visibleMembers[i];
+            const prevOrig = i > 0 ? visibleMembers[i - 1].origIdx : -1;
+            const separatedByGone = (m.origIdx - prevOrig) > 1;
+            if (i === 0) return separatedByGone ? getGoneEdgeMargin(m.node.attributes, goneStartSide) : 0;
+            return separatedByGone
+                ? getGoneEdgeMargin(m.node.attributes, goneStartSide)
+                : getEdgeMargin(m.node.attributes, startSide);
+        };
+        const getTrailingGap = (i) => {
+            const m = visibleMembers[i];
+            const nextOrig = i < visibleMembers.length - 1 ? visibleMembers[i + 1].origIdx : orderedMembers.length;
+            const separatedByGone = (nextOrig - m.origIdx) > 1;
+            if (i === visibleMembers.length - 1) return separatedByGone ? getGoneEdgeMargin(m.node.attributes, goneEndSide) : 0;
+            return separatedByGone
+                ? getGoneEdgeMargin(m.node.attributes, goneEndSide)
+                : getEdgeMargin(m.node.attributes, endSide);
+        };
+
+        // Apply Head/Tail Margins only for visible head/tail (gone sibling uses goneMargin via getLeadingGap/getTrailingGap)
+        const firstVisible = visibleMembers[0];
+        const lastVisible = visibleMembers[visibleMembers.length - 1];
+        const headMargin = firstVisible.node === headNode ? getEdgeMargin(headNode.attributes, startSide) : 0;
+        const tailMargin = lastVisible.node === tailNode ? getEdgeMargin(tailNode.attributes, endSide) : 0;
         
         startAnchor += headMargin;
         endAnchor -= tailMargin;
 
         LogManager.v(this.TAG, `Chain Bounds: Start=${startAnchor}, End=${endAnchor}, Available=${endAnchor - startAnchor}`);
+
+        const readMinMax = (nodeAttr) => {
+            const minA = this.helper.parsePx(this.helper.getAttr(nodeAttr, isHorizontal ? 'minWidth' : 'minHeight')) || 0;
+            const minC = this.helper.parsePx(this.helper.getAttr(nodeAttr, isHorizontal ? 'layout_constraintWidth_min' : 'layout_constraintHeight_min')) || 0;
+            const maxA = this.helper.parsePx(this.helper.getAttr(nodeAttr, isHorizontal ? 'maxWidth' : 'maxHeight'));
+            const maxC = this.helper.parsePx(this.helper.getAttr(nodeAttr, isHorizontal ? 'layout_constraintWidth_max' : 'layout_constraintHeight_max'));
+            let maxVal = Infinity;
+            if (maxA > 0) maxVal = Math.min(maxVal, maxA);
+            if (maxC > 0) maxVal = Math.min(maxVal, maxC);
+            const minVal = Math.max(0, minA, minC);
+            return { min: minVal, max: Math.max(minVal, maxVal) };
+        };
 
         let totalFixedSize = 0;
         let weightedMembers = [];
@@ -246,18 +298,16 @@ export class ChainSolver {
 
         // 2. Size Calculation Loop
         visibleMembers.forEach((m, i) => {
-            let m1 = 0, m2 = 0;
-            if (i > 0) {
-                m1 = getEdgeMargin(m.node.attributes, isHorizontal ? 'layout_marginStart' : 'layout_marginTop');
-            }
-            if (i < visibleMembers.length - 1) {
-                m2 = getEdgeMargin(m.node.attributes, isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom');
-            }
+            const m1 = getLeadingGap(i);
+            const m2 = getTrailingGap(i);
 
             const sizeAttr = this.helper.getAttr(m.node.attributes, isHorizontal ? 'layout_width' : 'layout_height');
             
             // Check for match_constraint (0dp)
             if (sizeAttr === '0dp' || sizeAttr === 'match_constraint') {
+                const { min, max } = readMinMax(m.node.attributes);
+                m._chainMin = min;
+                m._chainMax = max;
                 weightedMembers.push(m);
                 totalFixedSize += m1 + m2;
 
@@ -265,9 +315,9 @@ export class ChainSolver {
                 const weightAttr = isHorizontal ? 'layout_constraintHorizontal_weight' : 'layout_constraintVertical_weight';
                 const weight = parseFloat(this.helper.getAttr(m.node.attributes, weightAttr) || '0');
                 
-                m.weight = weight; // Store temporarily
-                if (weight > 0) {
-                    totalWeight += weight;
+                m.weight = weight > 0 ? weight : 0;
+                if (m.weight > 0) {
+                    totalWeight += m.weight;
                     useWeights = true;
                 }
             } else {
@@ -283,80 +333,184 @@ export class ChainSolver {
             LogManager.w(this.TAG, `[Overflow] Chain exceeds available space by ${Math.abs(remainingSpace)}px. Clipping may occur.`);
         }
 
-        // 3. Apply Sizes (Weighted vs Spread)
+        // 3. Apply Sizes with Android water-filling min/max redistribution
+        let leftoverSpace = Math.max(0, remainingSpace);
         if (weightedMembers.length > 0) {
             const spaceToDistribute = Math.max(0, remainingSpace);
-            
-            if (useWeights && totalWeight > 0) {
-                // 🔥 Weighted Distribution
-                LogManager.v(this.TAG, `Distributing ${spaceToDistribute}px using weights (Total Weight: ${totalWeight})`);
-                weightedMembers.forEach(m => {
-                    const share = (m.weight / totalWeight) * spaceToDistribute;
-                    if (isHorizontal) m.state.w = share;
-                    else m.state.h = share;
+            const useWeightedMode = useWeights && totalWeight > 0;
+            const locked = new Set();
+            let freeSpace = spaceToDistribute;
+
+            // Assign base weight for equal-spread 0dp chains (or keep 0 for unweighted members in a weighted chain)
+            const effWeight = (m) => (useWeightedMode ? m.weight : 1);
+            const sumEffWeight = weightedMembers.reduce((sum, m) => sum + effWeight(m), 0);
+
+            // AndroidX Simplex priority: when a min constraint forces unit u_min > space/sumWeight
+            // and another sibling has a finite max cap, keep unconstrained siblings at their exact
+            // weight ratio (u_min * weight) and let max-capped siblings absorb the deficit down toward min.
+            let simplexSolved = false;
+            if (useWeightedMode && sumEffWeight > 0) {
+                const baseUnit = spaceToDistribute / sumEffWeight;
+                let maxRequiredUnit = 0;
+                weightedMembers.forEach((m) => {
+                    if (m.weight > 0 && m._chainMin > 0) {
+                        const req = m._chainMin / m.weight;
+                        if (req > maxRequiredUnit) maxRequiredUnit = req;
+                    }
                 });
-            } else {
-                // ⚖️ Spread Distribution (Default for 0dp with no weight)
-                LogManager.v(this.TAG, `Distributing ${spaceToDistribute}px equally among ${weightedMembers.length} 0dp views.`);
-                const sizePerNode = spaceToDistribute / weightedMembers.length;
-                weightedMembers.forEach(m => {
-                    if (isHorizontal) m.state.w = sizePerNode;
-                    else m.state.h = sizePerNode;
-                });
+
+                const hasMaxCapped = weightedMembers.some(
+                    (m) => m.weight > 0 && Number.isFinite(m._chainMax) && m._chainMax < maxRequiredUnit * m.weight - 0.001
+                );
+
+                if (maxRequiredUnit > baseUnit + 0.001 && hasMaxCapped) {
+                    const tentative = new Map();
+                    const capped = [];
+                    let totalTentative = 0;
+                    weightedMembers.forEach((m) => {
+                        const ideal = maxRequiredUnit * m.weight;
+                        if (Number.isFinite(m._chainMax) && ideal > m._chainMax) {
+                            tentative.set(m, m._chainMax);
+                            capped.push(m);
+                            totalTentative += m._chainMax;
+                        } else {
+                            const val = Math.max(m._chainMin, ideal);
+                            tentative.set(m, val);
+                            totalTentative += val;
+                        }
+                    });
+                    const deficit = totalTentative - spaceToDistribute;
+                    const maxAbsorb = capped.reduce((s, m) => s + Math.max(0, (tentative.get(m) || 0) - m._chainMin), 0);
+                    if (deficit > 0 && maxAbsorb >= deficit - 0.001) {
+                        let remainingDeficit = deficit;
+                        capped.forEach((m, idx) => {
+                            const cur = tentative.get(m) || 0;
+                            const room = Math.max(0, cur - m._chainMin);
+                            const cut = (idx === capped.length - 1)
+                                ? Math.min(room, remainingDeficit)
+                                : Math.min(room, maxAbsorb > 0 ? deficit * (room / maxAbsorb) : 0);
+                            tentative.set(m, cur - cut);
+                            remainingDeficit -= cut;
+                        });
+                        weightedMembers.forEach((m) => {
+                            m._chainSize = Math.max(0, tentative.get(m) ?? 0);
+                        });
+                        simplexSolved = true;
+                    }
+                }
             }
+
+            if (!simplexSolved) {
+                for (let iter = 0; iter < weightedMembers.length + 1; iter++) {
+                    const unlocked = weightedMembers.filter((m) => !locked.has(m));
+                    if (unlocked.length === 0) break;
+
+                    const freeWeight = unlocked.reduce((sum, m) => sum + effWeight(m), 0);
+                    if (freeWeight <= 0) {
+                        unlocked.forEach((m) => {
+                            const sz = Math.min(m._chainMax, Math.max(m._chainMin, 0));
+                            m._chainSize = sz;
+                            locked.add(m);
+                            freeSpace -= sz;
+                        });
+                        break;
+                    }
+
+                    const minViolators = [];
+                    const maxViolators = [];
+                    const clampedTentative = new Map();
+
+                    unlocked.forEach((m) => {
+                        const share = Math.max(0, freeSpace) * (effWeight(m) / freeWeight);
+                        if (share < m._chainMin - 0.001) {
+                            minViolators.push(m);
+                        } else if (share > m._chainMax + 0.001) {
+                            maxViolators.push(m);
+                        } else {
+                            clampedTentative.set(m, share);
+                        }
+                    });
+
+                    if (minViolators.length === 0 && maxViolators.length === 0) {
+                        unlocked.forEach((m) => {
+                            const sz = clampedTentative.get(m) ?? 0;
+                            m._chainSize = sz;
+                            locked.add(m);
+                            freeSpace -= sz;
+                        });
+                        break;
+                    }
+
+                    minViolators.forEach((m) => {
+                        m._chainSize = m._chainMin;
+                        locked.add(m);
+                        freeSpace -= m._chainMin;
+                    });
+                    maxViolators.forEach((m) => {
+                        m._chainSize = m._chainMax;
+                        locked.add(m);
+                        freeSpace -= m._chainMax;
+                    });
+                }
+            }
+
+            let allocatedTotal = 0;
+            weightedMembers.forEach((m) => {
+                const finalSz = Math.max(0, m._chainSize ?? 0);
+                if (isHorizontal) m.state.w = finalSz;
+                else m.state.h = finalSz;
+                allocatedTotal += finalSz;
+            });
+            leftoverSpace = Math.max(0, spaceToDistribute - allocatedTotal);
         }
 
-        // 4. Positioning Logic
+        // 4. Positioning Logic (also distributes leftover gap if all 0dp members clamped at maxWidth/maxHeight)
         let currentPos = startAnchor;
         let gap = 0;
+        const shouldDistributeGaps = weightedMembers.length === 0 || leftoverSpace > 0.5;
 
-        // Gap শুধুমাত্র তখনই দরকার যখন কোনো 0dp মেম্বার নেই (সব ফিক্সড সাইজ)
-        // অথবা সব 0dp মেম্বারকে সাইজ দিয়ে দেওয়া হয়েছে (Weighted/Spread)
-        if (weightedMembers.length === 0 || remainingSpace > 0) { // Fix condition to apply gaps even if weighted members exist but there's leftover space (rare logic but safe)
-             const spaceForGaps = Math.max(0, remainingSpace); // Prevent negative gap
-
-             if (weightedMembers.length === 0) {
-                if (style === 'spread') {
-                    gap = spaceForGaps / (visibleMembers.length + 1);
-                    currentPos += gap;
-                } else if (style === 'spread_inside') {
-                    if (visibleMembers.length > 1) {
-                        gap = spaceForGaps / (visibleMembers.length - 1);
-                    } else {
-                        gap = 0;
-                        currentPos += spaceForGaps * bias;
-                    }
-                } else if (style === 'packed') {
+        if (shouldDistributeGaps) {
+            const spaceForGaps = Math.max(0, weightedMembers.length === 0 ? remainingSpace : leftoverSpace);
+            if (style === 'spread') {
+                gap = spaceForGaps / (visibleMembers.length + 1);
+                currentPos += gap;
+            } else if (style === 'spread_inside') {
+                if (visibleMembers.length > 1) {
+                    gap = spaceForGaps / (visibleMembers.length - 1);
+                } else {
                     gap = 0;
                     currentPos += spaceForGaps * bias;
                 }
-             }
+            } else if (style === 'packed') {
+                gap = 0;
+                currentPos += spaceForGaps * bias;
+            }
         }
 
-        // 5. Apply Final Positions
+        // 5. Apply Final Positions with flush edge rounding
         visibleMembers.forEach((m, i) => {
-            if (i > 0) {
-                currentPos += getEdgeMargin(m.node.attributes, isHorizontal ? 'layout_marginStart' : 'layout_marginTop');
-            }
+            currentPos += getLeadingGap(i);
 
-            const snappedPos = Math.round(currentPos);
+            const size = isHorizontal ? m.state.w : m.state.h;
+            const snappedStart = Math.round(currentPos);
+            const snappedEnd = Math.round(currentPos + size);
+            const snappedSize = Math.max(0, snappedEnd - snappedStart);
+
             if (isHorizontal) {
-                m.state.x = snappedPos;
+                m.state.x = snappedStart;
+                if (weightedMembers.includes(m)) m.state.w = snappedSize;
                 m.state.alignment = 'start';
                 m.state.solvedX = true;
             } else {
-                m.state.y = snappedPos;
+                m.state.y = snappedStart;
+                if (weightedMembers.includes(m)) m.state.h = snappedSize;
                 m.state.solvedY = true;
             }
 
-            const size = isHorizontal ? m.state.w : m.state.h;
             currentPos += size;
+            currentPos += getTrailingGap(i);
 
-            if (i < visibleMembers.length - 1) {
-                currentPos += getEdgeMargin(m.node.attributes, isHorizontal ? 'layout_marginEnd' : 'layout_marginBottom');
-            }
-
-            if (weightedMembers.length === 0) {
+            if (shouldDistributeGaps) {
                 if (style === 'spread') currentPos += gap;
                 else if (style === 'spread_inside' && i < visibleMembers.length - 1) currentPos += gap;
             }

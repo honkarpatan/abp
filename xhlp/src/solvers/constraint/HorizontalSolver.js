@@ -60,25 +60,37 @@ export class HorizontalSolver {
             }
         }
 
-        // Margins
-        let mL = 0, mR = 0;
-        
+        // Margins (supports directional -> layout_marginHorizontal -> layout_margin, plus goneMargin)
+        const readSideMargin = (isLeftSide, targetState) => {
+            const dirPrimary = isLeftSide
+                ? (this.solver.isRTL ? 'layout_marginEnd' : 'layout_marginStart')
+                : (this.solver.isRTL ? 'layout_marginStart' : 'layout_marginEnd');
+            const dirLegacy = isLeftSide ? 'layout_marginLeft' : 'layout_marginRight';
+            if (targetState && targetState.isGone) {
+                const goneAttr = isLeftSide
+                    ? (this.solver.isRTL ? 'layout_goneMarginEnd' : 'layout_goneMarginStart')
+                    : (this.solver.isRTL ? 'layout_goneMarginStart' : 'layout_goneMarginEnd');
+                const goneLegacy = isLeftSide ? 'layout_goneMarginLeft' : 'layout_goneMarginRight';
+                const gmVal = this.helper.getAttr(attr, goneAttr) ?? this.helper.getAttr(attr, goneLegacy);
+                return gmVal !== null && gmVal !== undefined ? (this.helper.parsePx(gmVal) || 0) : 0;
+            }
+            const raw = this.helper.getAttr(attr, dirPrimary)
+                ?? this.helper.getAttr(attr, dirLegacy)
+                ?? this.helper.getAttr(attr, 'layout_marginHorizontal')
+                ?? this.helper.getAttr(attr, 'layout_margin');
+            return raw !== null && raw !== undefined ? (this.helper.parsePx(raw) || 0) : 0;
+        };
+
         const leftState = this.solver.nodeMap.get(targetLeftId);
+        const mL = readSideMargin(true, leftState);
         if (leftState && leftState.isGone) {
-            mL = this.helper.parsePx(this.helper.getAttr(attr, this.solver.isRTL ? 'layout_goneMarginEnd' : 'layout_goneMarginStart')) || 0;
             LogManager.v(this.TAG, `[GoneMargin] ${id} applied left goneMargin=${mL} (Target: ${targetLeftId})`);
-        } else {
-            mL = this.helper.parsePx(this.helper.getAttr(attr, this.solver.isRTL ? 'layout_marginEnd' : 'layout_marginStart')) || 
-                 this.helper.parsePx(this.helper.getAttr(attr, 'layout_marginLeft')) || 0;
         }
 
         const rightState = this.solver.nodeMap.get(targetRightId);
+        const mR = readSideMargin(false, rightState);
         if (rightState && rightState.isGone) {
-            mR = this.helper.parsePx(this.helper.getAttr(attr, this.solver.isRTL ? 'layout_goneMarginStart' : 'layout_goneMarginEnd')) || 0;
             LogManager.v(this.TAG, `[GoneMargin] ${id} applied right goneMargin=${mR} (Target: ${targetRightId})`);
-        } else {
-            mR = this.helper.parsePx(this.helper.getAttr(attr, this.solver.isRTL ? 'layout_marginStart' : 'layout_marginEnd')) || 
-                 this.helper.parsePx(this.helper.getAttr(attr, 'layout_marginRight')) || 0;
         }
 
         // Size
@@ -94,8 +106,9 @@ export class HorizontalSolver {
         if (rawCMaxW > 0) maxW = Math.min(maxW, rawCMaxW);
         const widthPercent = this.helper.getAttr(attr, 'layout_constraintWidth_percent');
 
-        if (widthPercent && wAttr === '0dp') {
-            state.w = this.solver.parentW * parseFloat(widthPercent);
+        if (widthPercent && (wAttr === '0dp' || wAttr === 'match_constraint')) {
+            const availParentW = Math.max(0, this.solver.parentW - this.solver.padding.left - this.solver.padding.right);
+            state.w = availParentW * parseFloat(widthPercent);
             LogManager.v(this.TAG, `[Percent] ${id} width set to ${state.w}px (${widthPercent * 100}%)`);
         } else if (wAttr === '0dp' || wAttr === 'match_constraint') {
             if (anchorLeft !== null && anchorRight !== null) {
@@ -119,19 +132,46 @@ export class HorizontalSolver {
         state.boundW = state.w;
 
         // Position
+        state.wrapCss = null;
+        const simpleType = state.node?.type ? state.node.type.split('.').pop() : '';
+        const isWrapText = simpleType === 'TextView' && (!wAttr || wAttr === 'wrap_content') && minW === 0 && !widthPercent;
+        const leftIsParent = this.solver.isRTL
+            ? (endToEnd === 'parent' || leftToLeft === 'parent')
+            : (startToStart === 'parent' || leftToLeft === 'parent');
+        const rightIsParent = this.solver.isRTL
+            ? (startToStart === 'parent' || rightToRight === 'parent')
+            : (endToEnd === 'parent' || rightToRight === 'parent');
+
         if (anchorLeft !== null && anchorRight !== null) {
             const bias = parseFloat(this.helper.getAttr(attr, 'layout_constraintHorizontal_bias') || '0.5');
             const availableSpace = (anchorRight - anchorLeft) - state.w - mL - mR;
             const effectiveBias = this.solver.isRTL ? (1 - bias) : bias;
             state.x = anchorLeft + mL + (availableSpace * effectiveBias);
             state.alignment = 'center';
+            if (isWrapText && leftIsParent && rightIsParent && Math.abs(bias - 0.5) < 0.001 && !state.inHorizontalChain) {
+                const maxAvailW = Math.min(maxW, Math.max(0, (anchorRight - anchorLeft) - mL - mR));
+                state.wrapCss = {
+                    mode: 'center',
+                    left: anchorLeft + mL,
+                    right: Math.max(0, this.solver.parentW - (anchorRight - mR)),
+                    maxWidth: Math.ceil(maxAvailW)
+                };
+            }
             LogManager.v(this.TAG, `[Centered] ${id} horizontally centered. Bias=${bias}, X=${state.x}`);
         } else if (anchorLeft !== null) {
             state.x = anchorLeft + mL;
             state.alignment = 'start';
+            if (isWrapText && leftIsParent && !state.inHorizontalChain) {
+                const maxAvailW = Math.min(maxW, Math.max(0, this.solver.parentW - this.solver.padding.right - (anchorLeft + mL)));
+                state.wrapCss = { mode: 'start', left: anchorLeft + mL, maxWidth: Math.ceil(maxAvailW) };
+            }
         } else if (anchorRight !== null) {
             state.x = anchorRight - state.w - mR;
             state.alignment = 'end';
+            if (isWrapText && rightIsParent && !state.inHorizontalChain) {
+                const maxAvailW = Math.min(maxW, Math.max(0, (anchorRight - mR) - this.solver.padding.left));
+                state.wrapCss = { mode: 'end', right: Math.max(0, this.solver.parentW - (anchorRight - mR)), maxWidth: Math.ceil(maxAvailW) };
+            }
         } else {
             if (this.solver.isRTL) state.x = (this.solver.parentW - this.solver.padding.right) - state.w - mR;
             else state.x = this.solver.padding.left + mL;
@@ -152,14 +192,16 @@ export class HorizontalSolver {
 
         if (['start', 'end', 'left', 'right'].includes(direction)) {
             const ids = referencedIds.split(',').map(id => id.trim());
+            const rawAllows = this.helper.getAttr(attr, 'barrierAllowsGoneWidgets');
+            const allowsGone = rawAllows === undefined || rawAllows === null || rawAllows === '' ? true : String(rawAllows) !== 'false';
+            const margin = this.helper.parsePx(this.helper.getAttr(attr, 'barrierMargin')) || 0;
             let maxVal = -Infinity;
             let minVal = Infinity;
             let hasTarget = false;
             
             ids.forEach(refId => {
                 const refState = this.solver.nodeMap.get(refId);
-                // Barrier ignores GONE views
-                if (refState && !refState.isGone) {
+                if (refState && (allowsGone || !refState.isGone)) {
                     hasTarget = true;
                     const rightEdge = refState.x + refState.w;
                     const leftEdge = refState.x;
@@ -178,10 +220,10 @@ export class HorizontalSolver {
                 else if (direction === 'end') isRightSide = !this.solver.isRTL; 
                 else if (direction === 'start') isRightSide = this.solver.isRTL;
 
-                state.x = isRightSide ? maxVal : minVal;
+                state.x = isRightSide ? (maxVal + margin) : (minVal - margin);
                 state.w = 0;
                 state.solvedX = true;
-                LogManager.d(this.TAG, `[Barrier] ${state.id} (${direction}) resolved at X=${state.x}`);
+                LogManager.d(this.TAG, `[Barrier] ${state.id} (${direction}) resolved at X=${state.x} (margin=${margin}, allowsGone=${allowsGone})`);
             }
         }
     }

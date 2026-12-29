@@ -98,6 +98,7 @@ export class ImageView extends BaseView {
         let svgContent = null;
         let cssBackground = '';
         let isShape = false;
+        let drawableMeta = null;
 
         // 🔥 FIX: Added app:srcCompat and srcCompat support
         const rawSrc = attr.src || attr['android:src'] || attr['app:srcCompat'] || attr['srcCompat'];
@@ -109,6 +110,7 @@ export class ImageView extends BaseView {
                 const drawable = await this.resolver.resolveDrawable(rawSrc);
                 
                 if (drawable) {
+                    drawableMeta = drawable;
                     if (drawable.type === 'svg') {
                         svgContent = drawable.value;
                     } 
@@ -175,11 +177,16 @@ export class ImageView extends BaseView {
         const contentDesc = attr['android:contentDescription'] || attr.contentDescription || '';
         const altText = contentDesc ? String(this.resolver.resolveString(contentDesc)).replace(/"/g, '&quot;') : 'ImageView';
 
-        // Give wrap_content icons/mipmaps a sensible intrinsic size so they never collapse to 0
+        // Apply drawable intrinsic dimensions when layout uses wrap_content
         let intrinsicOverride = '';
-        if (rawSrc && rawSrc.startsWith('@mipmap/') && (layoutW === 'wrap_content' || !layoutW)) {
+        const isWrapW = layoutW === 'wrap_content' || !layoutW;
+        const isWrapH = layoutH === 'wrap_content' || !layoutH;
+        if (drawableMeta && (drawableMeta.intrinsicWidth || drawableMeta.intrinsicHeight)) {
+            if (isWrapW && drawableMeta.intrinsicWidth) intrinsicOverride += `width: ${drawableMeta.intrinsicWidth}px; flex-shrink: 0; `;
+            if (isWrapH && drawableMeta.intrinsicHeight) intrinsicOverride += `height: ${drawableMeta.intrinsicHeight}px; flex-shrink: 0; `;
+        } else if (rawSrc && rawSrc.startsWith('@mipmap/') && isWrapW) {
             intrinsicOverride = 'width: 48px; height: 48px; flex-shrink: 0;';
-        } else if (rawSrc && (rawSrc.startsWith('@drawable/') || rawSrc.startsWith('@android:drawable/')) && (layoutW === 'wrap_content' || layoutH === 'wrap_content')) {
+        } else if (rawSrc && (rawSrc.startsWith('@drawable/') || rawSrc.startsWith('@android:drawable/')) && (isWrapW || isWrapH)) {
             intrinsicOverride = 'min-width: 24px; min-height: 24px;';
         }
 

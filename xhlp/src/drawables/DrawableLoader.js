@@ -25,10 +25,24 @@ export class DrawableLoader {
         }
 
         if (ast.type === 'vector') {
-            return { type: 'svg', value: this.vectorDrawable.createSVG(ast) };
+            const metrics = typeof this.vectorDrawable.getMetrics === 'function' ? this.vectorDrawable.getMetrics(ast) : {};
+            return {
+                type: 'svg',
+                value: this.vectorDrawable.createSVG(ast),
+                intrinsicWidth: metrics.width ?? null,
+                intrinsicHeight: metrics.height ?? null,
+                padding: null
+            };
         }
         if (ast.type === 'shape') {
-            return { type: 'css', value: this.shapeDrawable.createStyle(ast) };
+            const metrics = typeof this.shapeDrawable.getMetrics === 'function' ? this.shapeDrawable.getMetrics(ast) : {};
+            return {
+                type: 'css',
+                value: this.shapeDrawable.createStyle(ast),
+                intrinsicWidth: metrics.width ?? null,
+                intrinsicHeight: metrics.height ?? null,
+                padding: metrics.padding ?? null
+            };
         }
         if (ast.type === 'selector') {
             return { type: 'selector_ast', ast, resolver };

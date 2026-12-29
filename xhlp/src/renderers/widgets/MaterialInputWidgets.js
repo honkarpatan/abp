@@ -42,9 +42,20 @@ export class TextInputLayout extends ViewGroup {
                 ? `<span class="til-end-icon" style="color:#6B7280;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;cursor:pointer;">${renderSvgIcon('close', { size: 18 })}</span>`
                 : '';
 
-        const boxStyle = isOutlined
-            ? `border:1.5px solid ${strokeColor}; border-radius:4px; background:transparent; padding:8px 12px;`
-            : `border-bottom:1.5px solid ${strokeColor}; border-radius:4px 4px 0 0; background:rgba(0,0,0,0.04); padding:10px 12px 6px;`;
+        const hasBg = Boolean(getAttr(attr, 'background'));
+        const btl = getAttr(attr, 'boxCornerRadiusTopStart') || getAttr(attr, 'boxCornerRadiusTopLeft');
+        const btr = getAttr(attr, 'boxCornerRadiusTopEnd') || getAttr(attr, 'boxCornerRadiusTopRight');
+        const bbr = getAttr(attr, 'boxCornerRadiusBottomEnd') || getAttr(attr, 'boxCornerRadiusBottomRight');
+        const bbl = getAttr(attr, 'boxCornerRadiusBottomStart') || getAttr(attr, 'boxCornerRadiusBottomLeft');
+        const hasBoxCorners = Boolean(btl || btr || bbr || bbl);
+        const boxRadius = hasBoxCorners
+            ? `${this.converter.parse(btl || '4dp', this.resolver)} ${this.converter.parse(btr || '4dp', this.resolver)} ${this.converter.parse(bbr || (isOutlined ? '4dp' : '0dp'), this.resolver)} ${this.converter.parse(bbl || (isOutlined ? '4dp' : '0dp'), this.resolver)}`
+            : (isOutlined ? '4px' : '4px 4px 0 0');
+        const boxStyle = hasBg && !hasBoxCorners
+            ? `border:none; background:transparent; padding:8px 12px;`
+            : (isOutlined
+                ? `border:1.5px solid ${strokeColor}; border-radius:${boxRadius}; background:transparent; padding:8px 12px;`
+                : `border-bottom:1.5px solid ${strokeColor}; border-radius:${boxRadius}; background:${hasBg ? 'transparent' : 'rgba(0,0,0,0.04)'}; padding:10px 12px 6px;`);
 
         const layoutW = getAttr(attr, 'layout_width');
         const widthCss = layoutW === 'match_parent' || !layoutW ? 'width:100%;' : '';
@@ -84,7 +95,12 @@ export class Chip extends BaseView {
             ? `<span style="margin-left:6px; display:inline-flex; align-items:center; opacity:0.7;">${renderSvgIcon('close', { size: 14 })}</span>`
             : '';
         const idAttr = cleanId(getAttr(attr, 'id')) ? `id="${escapeAttr(cleanId(getAttr(attr, 'id')))}"` : '';
-        return `<div ${idAttr} class="android-view material-chip" data-checked="${checked}" style="${baseStyle} display:inline-flex; align-items:center; height:32px; padding:0 12px; border-radius:${radius}; border:${strokeW} solid ${strokeColor}; background:${bg}; color:${fg}; font-size:13px; font-weight:500; font-family:Roboto,sans-serif; white-space:nowrap;">${escapeHtml(text)}${closeIcon}</div>`;
+        const hasBg = Boolean(getAttr(attr, 'background'));
+        const hasChipRadius = Boolean(getAttr(attr, 'chipCornerRadius'));
+        const hasChipStroke = Boolean(getAttr(attr, 'chipStrokeColor') || getAttr(attr, 'chipStrokeWidth'));
+        const hasChipBg = Boolean(getAttr(attr, 'chipBackgroundColor'));
+        const defaultChipStyle = `${(!hasBg || hasChipRadius) ? `border-radius:${radius};` : ''} ${(!hasBg || hasChipStroke) ? `border:${strokeW} solid ${strokeColor};` : ''} ${(!hasBg || hasChipBg) ? `background:${bg};` : ''}`;
+        return `<div ${idAttr} class="android-view material-chip" data-checked="${checked}" style="${baseStyle} display:inline-flex; align-items:center; height:32px; padding:0 12px; ${defaultChipStyle} color:${fg}; font-size:13px; font-weight:500; font-family:Roboto,sans-serif; white-space:nowrap;">${escapeHtml(text)}${closeIcon}</div>`;
     }
 }
 
@@ -120,14 +136,31 @@ export class RatingBar extends BaseView {
         const attr = node.attributes || {};
         const baseStyle = await this.getBaseStyles(attr, parentType || 'ViewGroup');
         const numStars = Math.max(1, parseInt(getAttr(attr, 'numStars') || '5', 10));
-        const rating = parseFloat(getAttr(attr, 'rating') || '3');
+        const rawStep = parseFloat(getAttr(attr, 'stepSize') || '0.5');
+        const stepSize = Number.isFinite(rawStep) && rawStep > 0 ? rawStep : 0.5;
+        const rawRating = parseFloat(getAttr(attr, 'rating'));
+        const ratingInput = Number.isFinite(rawRating) ? rawRating : 3;
+        const quantized = Math.round(ratingInput / stepSize) * stepSize;
+        const rating = Math.max(0, Math.min(numStars, Number(quantized.toFixed(4))));
         const tint = this.resolver.resolveColor(getAttr(attr, 'progressTint') || '#F59E0B');
+        const emptyColor = this.resolver.resolveColor(getAttr(attr, 'progressBackgroundTint') || '#D1D5DB');
+        const isIndicator = getAttr(attr, 'isIndicator') === 'true';
+        const starSize = 20;
         const stars = Array.from({ length: numStars }, (_, i) => {
-            const filled = i + 1 <= Math.round(rating);
-            return renderSvgIcon('star', { size: 20, color: filled ? tint : '#D1D5DB' });
+            const frac = Math.max(0, Math.min(1, rating - i));
+            if (frac >= 0.999) {
+                return `<span class="rating-star rating-star-full" style="position:relative;display:inline-flex;width:${starSize}px;height:${starSize}px;flex-shrink:0;">${renderSvgIcon('star', { size: starSize, color: tint })}</span>`;
+            }
+            if (frac <= 0.001) {
+                return `<span class="rating-star rating-star-empty" style="position:relative;display:inline-flex;width:${starSize}px;height:${starSize}px;flex-shrink:0;">${renderSvgIcon('star', { size: starSize, color: emptyColor })}</span>`;
+            }
+            const pct = Math.round(frac * 1000) / 10;
+            const kind = Math.abs(frac - 0.5) < 0.06 ? 'rating-star-half' : 'rating-star-partial';
+            return `<span class="rating-star ${kind}" data-fill="${pct}" style="position:relative;display:inline-flex;width:${starSize}px;height:${starSize}px;flex-shrink:0;overflow:hidden;">${renderSvgIcon('star', { size: starSize, color: emptyColor })}<span style="position:absolute;left:0;top:0;bottom:0;width:${pct}%;overflow:hidden;display:inline-flex;pointer-events:none;">${renderSvgIcon('star', { size: starSize, color: tint })}</span></span>`;
         }).join('');
         const idAttr = cleanId(getAttr(attr, 'id')) ? `id="${escapeAttr(cleanId(getAttr(attr, 'id')))}"` : '';
-        return `<div ${idAttr} class="android-view rating-bar" data-rating="${rating}" data-stars="${numStars}" style="${baseStyle} display:inline-flex; align-items:center; gap:2px;">${stars}</div>`;
+        const cursorStyle = isIndicator ? '' : ' cursor:pointer;';
+        return `<div ${idAttr} class="android-view rating-bar" data-rating="${rating}" data-stars="${numStars}" data-step-size="${stepSize}" style="${baseStyle} display:inline-flex; align-items:center; gap:2px;${cursorStyle}">${stars}</div>`;
     }
 }
 
@@ -137,6 +170,8 @@ export class SearchView extends BaseView {
         const baseStyle = await this.getBaseStyles(attr, parentType || 'ViewGroup');
         const hint = this.resolver.resolveString(getAttr(attr, 'queryHint') || 'Search...');
         const idAttr = cleanId(getAttr(attr, 'id')) ? `id="${escapeAttr(cleanId(getAttr(attr, 'id')))}"` : '';
-        return `<div ${idAttr} class="android-view search-view" style="${baseStyle} display:flex; align-items:center; gap:8px; height:42px; padding:0 12px; border-radius:21px; background:#F3F4F6; border:1px solid #E5E7EB; font-size:14px; color:#6B7280; font-family:Roboto,sans-serif;">${renderSvgIcon('search', { size: 18, color: '#6B7280' })}<span>${escapeHtml(hint)}</span></div>`;
+        const hasBg = Boolean(getAttr(attr, 'background'));
+        const defaultSearchStyle = hasBg ? '' : 'border-radius:21px; background:#F3F4F6; border:1px solid #E5E7EB;';
+        return `<div ${idAttr} class="android-view search-view" style="${baseStyle} display:flex; align-items:center; gap:8px; height:42px; padding:0 12px; ${defaultSearchStyle} font-size:14px; color:#6B7280; font-family:Roboto,sans-serif;">${renderSvgIcon('search', { size: 18, color: '#6B7280' })}<span>${escapeHtml(hint)}</span></div>`;
     }
 }

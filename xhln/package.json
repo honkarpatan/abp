@@ -1,0 +1,64 @@
+{
+  "name": "xhln",
+  "version": "1.0.0",
+  "description": "XML Hybrid Layout Native — resolves Android XML/resources locally and delegates pixel-accurate measurement and rendering to the companion native Android server.",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "keywords": [
+    "android",
+    "xml",
+    "native",
+    "layout",
+    "preview",
+    "constraintlayout",
+    "acode",
+    "xhln",
+    "xhlp"
+  ],
+  "main": "./dist/xhln.cjs",
+  "module": "./dist/xhln.esm.js",
+  "browser": "./dist/xhln.esm.js",
+  "unpkg": "./dist/xhln.global.js",
+  "jsdelivr": "./dist/xhln.global.js",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./dist/xhln.esm.js",
+      "require": "./dist/xhln.cjs"
+    },
+    "./styles.css": "./dist/xhln.css",
+    "./adapters/memory": {
+      "import": "./dist/adapters/memory.esm.js",
+      "require": "./dist/adapters/memory.cjs"
+    },
+    "./adapters/acode": {
+      "import": "./dist/adapters/acode.esm.js",
+      "require": "./dist/adapters/acode.cjs"
+    },
+    "./editor": {
+      "import": "./dist/editor.esm.js",
+      "require": "./dist/editor.cjs"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "types",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

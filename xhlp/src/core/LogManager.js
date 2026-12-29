@@ -56,13 +56,12 @@ export class LogManager {
             return;
         }
         
-        const time = new Date().toLocaleTimeString('en-US', { 
-            hour12: false, 
-            hour: "2-digit", 
-            minute: "2-digit", 
-            second: "2-digit", 
-            fractionalSecondDigits: 3 
-        });
+        const d = new Date();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        const ss = String(d.getSeconds()).padStart(2, '0');
+        const ms = String(d.getMilliseconds()).padStart(3, '0');
+        const time = `${hh}:${mm}:${ss}.${ms}`;
         
         // Generate realistic PID (persistent per tag for session)
         const pid = this._getPidForTag(tag);

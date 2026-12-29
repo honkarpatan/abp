@@ -36,9 +36,34 @@ function detectIndentStep(src) {
     return /\n\t/.test(src) ? '\t' : '    ';
 }
 
-export function ensureNamespaceEdit(map, attrName) {
+function detectAttrIndent(src, node, step) {
+    const rawAttrs = src.slice(node.rawAttrsStart, node.rawAttrsEnd);
+    const m = rawAttrs.match(/\r?\n([ \t]+)/);
+    if (m) return m[1];
+    return detectLineIndent(src, node.start) + step;
+}
+
+function getRawAttrList(src, node) {
+    return Object.entries(node.attrRanges || {})
+        .sort((a, b) => a[1].nameStart - b[1].nameStart)
+        .map(([name, r]) => ({ name, raw: src.slice(r.nameStart, r.fullEnd) }));
+}
+
+function formatAttrBlock(list, nl, attrIndent, trailing = '') {
+    if (!list.length) return '';
+    return list.map((item) => `${nl}${attrIndent}${item.raw}`).join('') + trailing;
+}
+
+function getTrailingSpace(src, node) {
+    if (!node.selfClosing) return '';
+    const rawAttrs = src.slice(node.rawAttrsStart, node.rawAttrsEnd);
+    const m = rawAttrs.match(/[ \t]+$/);
+    return m ? m[0] : ' ';
+}
+
+function getNamespaceUri(attrName) {
     const colon = attrName.indexOf(':');
-    if (colon <= 0 || !map.root) return null;
+    if (colon <= 0) return null;
     const prefix = attrName.slice(0, colon);
     const nsMap = {
         app: 'http://schemas.android.com/apk/res-auto',
@@ -46,14 +71,40 @@ export function ensureNamespaceEdit(map, attrName) {
         android: 'http://schemas.android.com/apk/res/android',
     };
     const uri = nsMap[prefix];
-    const nsAttr = `xmlns:${prefix}`;
-    if (!uri || map.root.attrs[nsAttr]) return null;
+    return uri ? { nsAttr: `xmlns:${prefix}`, uri } : null;
+}
 
-    const rawAttrs = map.src.slice(map.root.rawAttrsStart, map.root.rawAttrsEnd);
+function formatSingleLineOpenTag(tagStr, nl, step) {
+    if (tagStr.includes('\n')) return tagStr;
+    const m = tagStr.match(/^<([a-zA-Z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^'">])*?)(\s*\/?)>$/);
+    if (!m) return tagStr;
+    const [, tag, rawAttrs, closer] = m;
+    const attrs = [...rawAttrs.matchAll(/\s+([a-zA-Z_:][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))/g)].map((x) => x[1]);
+    if (attrs.length < 2) return tagStr;
+    const body = attrs.map((a) => `${nl}${step}${a}`).join('');
+    return `<${tag}${body}${closer}>`;
+}
+
+export function ensureNamespaceEdit(map, attrName) {
+    if (!map.root) return null;
+    const ns = getNamespaceUri(attrName);
+    if (!ns || map.root.attrs[ns.nsAttr]) return null;
+
     const nl = detectNewline(map.src);
-    const indentMatch = rawAttrs.match(/\r?\n([ \t]+)/);
-    const sep = indentMatch ? `${nl}${indentMatch[1]}` : ' ';
-    return { from: map.root.rawAttrsEnd, to: map.root.rawAttrsEnd, insert: `${sep}${nsAttr}="${uri}"` };
+    const step = detectIndentStep(map.src);
+    const attrIndent = detectAttrIndent(map.src, map.root, step);
+    const list = getRawAttrList(map.src, map.root);
+    const insertEntry = { name: ns.nsAttr, raw: `${ns.nsAttr}="${ns.uri}"` };
+    let lastNsIdx = -1;
+    for (let i = 0; i < list.length; i++) {
+        if (list[i].name.startsWith('xmlns:')) lastNsIdx = i;
+    }
+    list.splice(lastNsIdx + 1, 0, insertEntry);
+    return {
+        from: map.root.rawAttrsStart,
+        to: map.root.rawAttrsEnd,
+        insert: formatAttrBlock(list, nl, attrIndent, getTrailingSpace(map.src, map.root)),
+    };
 }
 
 export function createSetAttrEdits(xml, path, attrName, value) {
@@ -72,12 +123,32 @@ export function createSetAttrEdits(xml, path, attrName, value) {
     const escaped = escapeXmlAttr(value);
     if (range) {
         edits.push({ from: range.valStart, to: range.valEnd, insert: escaped });
-    } else {
-        const nl = detectNewline(map.src);
-        const rawAttrs = map.src.slice(node.rawAttrsStart, node.rawAttrsEnd);
-        const indentMatch = rawAttrs.match(/\r?\n([ \t]+)/);
-        const sep = indentMatch ? `${nl}${indentMatch[1]}` : ' ';
-        edits.push({ from: node.rawAttrsEnd, to: node.rawAttrsEnd, insert: `${sep}${attrName}="${escaped}"` });
+        return edits;
+    }
+
+    const nl = detectNewline(map.src);
+    const step = detectIndentStep(map.src);
+    const attrIndent = detectAttrIndent(map.src, node, step);
+    const list = getRawAttrList(map.src, node);
+    const isRoot = map.root && node.path === map.root.path;
+    const ns = getNamespaceUri(attrName);
+    const needsNs = Boolean(ns && map.root && !map.root.attrs[ns.nsAttr]);
+
+    if (isRoot && needsNs) {
+        let lastNsIdx = -1;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].name.startsWith('xmlns:')) lastNsIdx = i;
+        }
+        list.splice(lastNsIdx + 1, 0, { name: ns.nsAttr, raw: `${ns.nsAttr}="${ns.uri}"` });
+    }
+    list.push({ name: attrName, raw: `${attrName}="${escaped}"` });
+    edits.push({
+        from: node.rawAttrsStart,
+        to: node.rawAttrsEnd,
+        insert: formatAttrBlock(list, nl, attrIndent, getTrailingSpace(map.src, node)),
+    });
+
+    if (!isRoot && needsNs) {
         const nsEdit = ensureNamespaceEdit(map, attrName);
         if (nsEdit) edits.push(nsEdit);
     }
@@ -94,8 +165,11 @@ export function createInsertChildEdits(xml, parentPath, snippet, index = -1) {
     const baseIndent = detectLineIndent(map.src, parent.start);
     const step = detectIndentStep(map.src);
     const childIndent = baseIndent + step;
-    const formatted = String(snippet)
-        .trim()
+    const trimmedSnippet = String(snippet).trim();
+    const beautifiedSnippet = trimmedSnippet.includes('\n')
+        ? trimmedSnippet
+        : formatSingleLineOpenTag(trimmedSnippet, nl, step);
+    const formatted = beautifiedSnippet
         .split(/\r?\n/)
         .map((line) => childIndent + line)
         .join(nl);
@@ -149,15 +223,35 @@ export function moveNodeTo(xml, fromPath, toParentPath, toIndex = -1) {
         .map((line) => (line.startsWith(rawIndent) ? line.slice(rawIndent.length) : line))
         .join('\n');
 
+    if (srcNode.parentPath === targetParent.path && (toIndex === srcNode.index || toIndex === srcNode.index + 1)) {
+        return xml;
+    }
+
     let adjustedIndex = toIndex;
     if (srcNode.parentPath === targetParent.path && toIndex > srcNode.index) {
         adjustedIndex = toIndex - 1;
     }
 
+    const computeShiftedPath = (srcLP, targetLP) => {
+        const sParts = String(srcLP).split('.');
+        const tParts = String(targetLP).split('.');
+        if (tParts.length < sParts.length) return targetLP;
+        for (let i = 0; i < sParts.length - 1; i++) {
+            if (sParts[i] !== tParts[i]) return targetLP;
+        }
+        const sIdx = Number(sParts[sParts.length - 1]);
+        const tIdx = Number(tParts[sParts.length - 1]);
+        if (Number.isFinite(sIdx) && Number.isFinite(tIdx) && sIdx < tIdx) {
+            tParts[sParts.length - 1] = String(tIdx - 1);
+            return tParts.join('.');
+        }
+        return targetLP;
+    };
+
     const removed = applyEdits(xml, createRemoveNodeEdits(xml, fromPath));
-    // Re-locate target parent path after removal if needed
+    // Re-locate target parent path after removal (handles sibling-index shifts for ID-less containers!)
     const nextParentMap = buildSourceMap(removed);
-    let nextParentPath = targetParent.localPath;
+    let nextParentPath = computeShiftedPath(srcNode.localPath, targetParent.localPath);
     if (!findNodeByPath(nextParentMap, nextParentPath)) {
         if (targetParent.id) {
             const byId = nextParentMap.byId.get(targetParent.id);

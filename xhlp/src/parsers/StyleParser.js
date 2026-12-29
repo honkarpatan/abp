@@ -20,7 +20,9 @@ export class StyleParser {
     async parse(resPath, options = {}) {
         if (!resPath) return;
         const fs = options.fs ? normalizeFSAdapter(options.fs) : this.fs;
-        const folders = options.isDark ? ['values', 'values-night'] : ['values'];
+        const folders = Array.isArray(options.folders) && options.folders.length > 0
+            ? options.folders
+            : (options.isDark ? ['values', 'values-night'] : ['values']);
         const defaultFiles = ['styles.xml', 'themes.xml'];
 
         for (const folder of folders) {
@@ -33,9 +35,10 @@ export class StyleParser {
             for (const file of files) {
                 const filePath = joinPath(resPath, folder, file);
                 try {
-                    if (await fs.exists(filePath).catch(() => false)) {
+                    const exists = await fs.exists(filePath).catch(() => false);
+                    if (exists || fs.name === 'acode') {
                         const content = await fs.readFile(filePath, 'utf-8');
-                        this._parseContent(content);
+                        if (content) this._parseContent(content);
                     }
                 } catch (e) {
                     LogManager.e(this.TAG, `Error reading ${folder}/${file}: ${e.message}`);

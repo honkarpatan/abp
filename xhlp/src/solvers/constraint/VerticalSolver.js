@@ -17,32 +17,65 @@ export class VerticalSolver {
             return;
         }
 
-        // 1. Baseline (Priority)
+        // 1. Baseline (Priority: toBaselineOf, toTopOf, toBottomOf)
         const baselineToBaseline = this.helper.getAttr(attr, 'layout_constraintBaseline_toBaselineOf');
-        if (baselineToBaseline) {
-            const targetId = baselineToBaseline.replace(/@\+?id\//, '');
+        const baselineToTop = this.helper.getAttr(attr, 'layout_constraintBaseline_toTopOf');
+        const baselineToBottom = this.helper.getAttr(attr, 'layout_constraintBaseline_toBottomOf');
+        const baselineRef = baselineToBaseline || baselineToTop || baselineToBottom;
+
+        if (baselineRef) {
+            const baselineMode = baselineToBaseline ? 'baseline' : (baselineToTop ? 'top' : 'bottom');
+            const myBase = state.baseline !== undefined ? state.baseline : state.h;
+            const baselineMargin = this.helper.parsePx(this.helper.getAttr(attr, 'layout_constraintBaseline_margin') || this.helper.getAttr(attr, 'layout_marginBaseline')) || 0;
+            const goneBaselineMargin = this.helper.parsePx(this.helper.getAttr(attr, 'layout_goneMarginBaseline'));
+
+            if (baselineRef === 'parent') {
+                let anchorY = this.solver.padding.top;
+                if (baselineMode === 'bottom') anchorY = this.solver.parentH - this.solver.padding.bottom;
+                else if (baselineMode === 'baseline') anchorY = this.solver.padding.top;
+                state.y = (anchorY - myBase) + baselineMargin;
+                state.solvedY = true;
+                LogManager.i(this.TAG, `[Baseline:${baselineMode}] Aligned ${id} baseline to parent. Y=${state.y}`);
+                return;
+            }
+
+            const targetId = baselineRef.replace(/@\+?id\//, '').trim();
             const targetState = this.solver.nodeMap.get(targetId);
 
-            // Check if target is GONE. If so, ignore baseline constraint.
             if (targetState && targetState.solvedY && !targetState.isGone) {
-                const targetBase = targetState.baseline !== undefined ? targetState.baseline : targetState.h;
-                let myBase = state.baseline;
-                if (myBase === undefined) myBase = state.h;
-
-                state.y = (targetState.y + targetBase) - myBase;
-                state.solvedY = true;
-                
-                LogManager.i(this.TAG, `[Baseline] Aligned ${id} baseline to ${targetId}. Y=${state.y}`);
-                return;
-            } else {
-                // If target not ready, wait. If target is GONE, fall through to anchors.
-                if (targetState && targetState.isGone) {
-                    LogManager.w(this.TAG, `[Baseline] Target ${targetId} is GONE. Ignoring baseline constraint for ${id}.`);
-                    // Fall through to anchors (GONE baseline is invalid)
+                let anchorY;
+                if (baselineMode === 'baseline') {
+                    const targetBase = targetState.baseline !== undefined ? targetState.baseline : targetState.h;
+                    anchorY = targetState.y + targetBase;
+                } else if (baselineMode === 'top') {
+                    anchorY = targetState.y;
                 } else {
-                     if (!targetState) LogManager.w(this.TAG, `[Baseline] Target ${targetId} not found for ${id}.`);
-                    return; 
+                    anchorY = targetState.y + targetState.h;
                 }
+
+                state.y = (anchorY - myBase) + baselineMargin;
+                state.solvedY = true;
+                LogManager.i(this.TAG, `[Baseline:${baselineMode}] Aligned ${id} baseline to ${targetId}. Y=${state.y}`);
+                return;
+            }
+
+            // Target is GONE: fall through to top/bottom anchors if present, otherwise align with gone margin if solved
+            if (targetState && targetState.isGone) {
+                const hasFallbackAnchor = Boolean(
+                    this.helper.getAttr(attr, 'layout_constraintTop_toTopOf')
+                    || this.helper.getAttr(attr, 'layout_constraintTop_toBottomOf')
+                    || this.helper.getAttr(attr, 'layout_constraintBottom_toBottomOf')
+                    || this.helper.getAttr(attr, 'layout_constraintBottom_toTopOf')
+                );
+                if (!hasFallbackAnchor && targetState.solvedY) {
+                    state.y = (targetState.y - myBase) + (Number.isFinite(goneBaselineMargin) ? goneBaselineMargin : 0);
+                    state.solvedY = true;
+                    return;
+                }
+                LogManager.w(this.TAG, `[Baseline:${baselineMode}] Target ${targetId} is GONE. Ignoring baseline constraint for ${id}.`);
+            } else {
+                if (!targetState) LogManager.w(this.TAG, `[Baseline:${baselineMode}] Target ${targetId} not found for ${id}.`);
+                return;
             }
         }
 
@@ -92,9 +125,13 @@ export class VerticalSolver {
             }
         }
 
+        const measuringWrapH = Boolean(this.solver._measuringWrapHeight);
         if (bottomToBottom) {
-            if (bottomToBottom === 'parent') bottom = this.solver.parentH - this.solver.padding.bottom;
-            else if (botState && botState.solvedY) bottom = botState.y + botState.h;
+            if (bottomToBottom === 'parent') {
+                if (!measuringWrapH) bottom = this.solver.parentH - this.solver.padding.bottom;
+            } else if (botState && botState.solvedY) {
+                bottom = botState.y + botState.h;
+            }
         } else if (bottomToTop) {
             if (botState && botState.solvedY) bottom = botState.y;
         }
@@ -114,16 +151,22 @@ export class VerticalSolver {
         if (rawCMaxH > 0) maxH = Math.min(maxH, rawCMaxH);
 
         if (heightPercent && (hAttr === '0dp' || hAttr === 'match_constraint')) {
-            const availParentH = Math.max(0, this.solver.parentH - this.solver.padding.top - this.solver.padding.bottom);
-            state.h = availParentH * parseFloat(heightPercent);
-            LogManager.v(this.TAG, `[Percent] ${id} height set to ${state.h}px (${heightPercent * 100}%)`);
+            if (!measuringWrapH) {
+                const availParentH = Math.max(0, this.solver.parentH - this.solver.padding.top - this.solver.padding.bottom);
+                state.h = availParentH * parseFloat(heightPercent);
+                LogManager.v(this.TAG, `[Percent] ${id} height set to ${state.h}px (${heightPercent * 100}%)`);
+            }
         } else if (hAttr === '0dp' || hAttr === 'match_constraint') {
             if (!hasRatio && top !== null && bottom !== null) {
                 state.h = Math.max(0, bottom - top - mt - mb);
                 LogManager.v(this.TAG, `[MatchConstraint] Set height of ${id} to ${state.h}px`);
             }
         } else if (hAttr === 'match_parent') {
-            state.h = this.solver.parentH - (this.solver.padding.top + this.solver.padding.bottom + mt + mb);
+            if (!measuringWrapH) {
+                state.h = this.solver.parentH - (this.solver.padding.top + this.solver.padding.bottom + mt + mb);
+            } else {
+                state.h = 0;
+            }
         }
 
         if (state.h < minH) state.h = minH;
@@ -162,6 +205,9 @@ export class VerticalSolver {
         
         if (['top', 'bottom'].includes(direction)) {
             const ids = referencedIds.split(',').map(id => id.trim());
+            const rawAllows = this.helper.getAttr(attr, 'barrierAllowsGoneWidgets');
+            const allowsGone = rawAllows === undefined || rawAllows === null || rawAllows === '' ? true : String(rawAllows) !== 'false';
+            const margin = this.helper.parsePx(this.helper.getAttr(attr, 'barrierMargin')) || 0;
             let maxVal = -Infinity;
             let minVal = Infinity;
             let hasTarget = false;
@@ -170,7 +216,7 @@ export class VerticalSolver {
                 const refState = this.solver.nodeMap.get(refId);
                 const isGone = refState && this.helper.getAttr(refState.node.attributes, 'visibility') === 'gone';
 
-                if (refState && refState.solvedY && !isGone) {
+                if (refState && refState.solvedY && (allowsGone || !isGone)) {
                     hasTarget = true;
                     if (direction === 'bottom') {
                         const bottomEdge = refState.y + refState.h;
@@ -184,10 +230,10 @@ export class VerticalSolver {
             });
 
             if (hasTarget) {
-                state.y = (direction === 'bottom') ? maxVal : minVal;
+                state.y = (direction === 'bottom') ? (maxVal + margin) : (minVal - margin);
                 state.h = 0;
                 state.solvedY = true;
-                LogManager.d(this.TAG, `[Barrier] ${state.id} (${direction}) resolved at Y=${state.y}`);
+                LogManager.d(this.TAG, `[Barrier] ${state.id} (${direction}) resolved at Y=${state.y} (margin=${margin}, allowsGone=${allowsGone})`);
             }
         }
     }

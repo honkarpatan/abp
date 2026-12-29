@@ -87,7 +87,50 @@ export class ConstraintSolver {
         this.applyDimensionRatios(children);
         this._breakCircularConstraints(children);
         this.chainSolver.detectChains(children);
-        this._runSolverLoop(children, isWrapContentHeight);
+
+        if (isWrapContentHeight) {
+            // Pass 1: measure content height without anchoring bottom_toBottomOf="parent" or match_parent to provisional viewport height
+            this._measuringWrapHeight = true;
+            this._runSolverLoop(children, true);
+
+            let maxBottom = this.padding.top;
+            this.nodeMap.forEach((state) => {
+                if (state.isGuideline || state.isGone) return;
+                const t = state.node.type.split('.').pop();
+                if (t === 'Barrier' || t === 'Group' || t === 'Layer') return;
+                const hMode = this.helper.getAttr(state.node.attributes, 'layout_height');
+                if (hMode === 'match_parent') return;
+                const mb = this.helper.parsePx(this.helper.getAttr(state.node.attributes, 'layout_marginBottom') || this.helper.getAttr(state.node.attributes, 'layout_marginVertical') || this.helper.getAttr(state.node.attributes, 'layout_margin')) || 0;
+                const bottom = state.y + state.h + mb;
+                if (bottom > maxBottom) maxBottom = bottom;
+            });
+            const measuredParentH = Math.max(this.padding.top + this.padding.bottom, Math.ceil(maxBottom + this.padding.bottom));
+            this.parentH = measuredParentH;
+            this._measuringWrapHeight = false;
+
+            // Pass 2: re-solve parent-relative vertical constraints (bottom_toBottomOf=parent, match_parent, height_percent, 0dp dual-anchored) against true measured height
+            this.nodeMap.forEach((state) => {
+                if (state.isGuideline || state.isGone) return;
+                const a = state.node.attributes || {};
+                const hMode = this.helper.getAttr(a, 'layout_height');
+                const botRef = this.helper.getAttr(a, 'layout_constraintBottom_toBottomOf');
+                const topRef = this.helper.getAttr(a, 'layout_constraintTop_toTopOf') || this.helper.getAttr(a, 'layout_constraintTop_toBottomOf');
+                const hasHPct = Boolean(this.helper.getAttr(a, 'layout_constraintHeight_percent'));
+                const dependsOnParentH =
+                    botRef === 'parent'
+                    || hMode === 'match_parent'
+                    || hasHPct
+                    || ((hMode === '0dp' || hMode === 'match_constraint') && Boolean(topRef && botRef));
+                if (dependsOnParentH) {
+                    state.solvedY = false;
+                    state._ratioBaseY = undefined;
+                }
+            });
+            this._runSolverLoop(children, false);
+        } else {
+            this._measuringWrapHeight = false;
+            this._runSolverLoop(children, false);
+        }
 
         // Sanitize & Error Logging for NaN
         this.nodeMap.forEach((state, id) => {
@@ -100,18 +143,20 @@ export class ConstraintSolver {
             }
         });
 
-        // Wrap-content height calculation: measure bottom-most visible child + its marginBottom + parent paddingBottom
+        // Final safety: never clip non-match_parent visible children if Pass 2 expanded anything
         if (isWrapContentHeight) {
             let maxBottom = this.padding.top;
             this.nodeMap.forEach((state) => {
                 if (state.isGuideline || state.isGone) return;
                 const t = state.node.type.split('.').pop();
                 if (t === 'Barrier' || t === 'Group' || t === 'Layer') return;
-                const mb = this.helper.parsePx(this.helper.getAttr(state.node.attributes, 'layout_marginBottom')) || 0;
+                const hMode = this.helper.getAttr(state.node.attributes, 'layout_height');
+                if (hMode === 'match_parent') return;
+                const mb = this.helper.parsePx(this.helper.getAttr(state.node.attributes, 'layout_marginBottom') || this.helper.getAttr(state.node.attributes, 'layout_marginVertical') || this.helper.getAttr(state.node.attributes, 'layout_margin')) || 0;
                 const bottom = state.y + state.h + mb;
                 if (bottom > maxBottom) maxBottom = bottom;
             });
-            this.parentH = Math.max(0, Math.ceil(maxBottom + this.padding.bottom));
+            this.parentH = Math.max(this.parentH, Math.ceil(maxBottom + this.padding.bottom));
         }
 
         // Phase 5: Generate Results
@@ -121,14 +166,39 @@ export class ConstraintSolver {
             const isGone = state.isGone;
             const finalW = Math.ceil(state.w);
             const finalH = Math.ceil(state.h);
-            
-            const css = `
-                position: absolute !important;
+            const hasCircle = Boolean(this.helper.getAttr(state.node?.attributes || {}, 'layout_constraintCircle'));
+            const wc = (!isGuide && !isGone && !state.inHorizontalChain && !hasCircle) ? state.wrapCss : null;
+
+            let horizCss = `
                 left: ${state.x}px !important;
-                top: ${state.y}px !important;
                 width: ${isGuide ? 0 : finalW}px !important;
+                margin: 0 !important;`;
+            if (wc && wc.mode === 'center') {
+                horizCss = `
+                left: ${wc.left}px !important;
+                right: ${wc.right}px !important;
+                width: fit-content !important;
+                max-width: ${wc.maxWidth}px !important;
+                margin: 0 auto !important;`;
+            } else if (wc && wc.mode === 'start') {
+                horizCss = `
+                left: ${wc.left}px !important;
+                width: fit-content !important;
+                max-width: ${wc.maxWidth}px !important;
+                margin: 0 !important;`;
+            } else if (wc && wc.mode === 'end') {
+                horizCss = `
+                left: auto !important;
+                right: ${wc.right}px !important;
+                width: fit-content !important;
+                max-width: ${wc.maxWidth}px !important;
+                margin: 0 !important;`;
+            }
+
+            const css = `
+                position: absolute !important;${horizCss}
+                top: ${state.y}px !important;
                 height: ${isGuide ? 0 : finalH}px !important;
-                margin: 0 !important;
                 display: ${(isGuide || isGone) ? 'none !important' : 'flex'};
             `;
             resultStyles.set(id, { css, width: finalW, height: finalH, x: state.x, y: state.y, isGuideline: isGuide });
@@ -168,7 +238,15 @@ export class ConstraintSolver {
             const hs = ['layout_constraintStart_toStartOf', 'layout_constraintStart_toEndOf', 'layout_constraintEnd_toStartOf', 'layout_constraintEnd_toEndOf', 'layout_constraintLeft_toLeftOf', 'layout_constraintLeft_toRightOf', 'layout_constraintRight_toLeftOf', 'layout_constraintRight_toRightOf']
                 .map((k) => cleanRef(this.helper.getAttr(attr, k)))
                 .filter(Boolean);
-            const vs = ['layout_constraintTop_toTopOf', 'layout_constraintTop_toBottomOf', 'layout_constraintBottom_toTopOf', 'layout_constraintBottom_toBottomOf', 'layout_constraintBaseline_toBaselineOf']
+            const vs = [
+                'layout_constraintTop_toTopOf',
+                'layout_constraintTop_toBottomOf',
+                'layout_constraintBottom_toTopOf',
+                'layout_constraintBottom_toBottomOf',
+                'layout_constraintBaseline_toBaselineOf',
+                'layout_constraintBaseline_toTopOf',
+                'layout_constraintBaseline_toBottomOf'
+            ]
                 .map((k) => cleanRef(this.helper.getAttr(attr, k)))
                 .filter(Boolean);
             hEdges.set(id, hs);
@@ -227,8 +305,16 @@ export class ConstraintSolver {
         }
 
         const passes = 12;
+        this.lastPassCount = 0;
+        this.converged = false;
+
         for (let pass = 0; pass < passes; pass++) {
-            
+            this.lastPassCount = pass + 1;
+            const snapshot = new Map();
+            this.nodeMap.forEach((st, id) => {
+                snapshot.set(id, `${st.x}|${st.y}|${st.w}|${st.h}|${st.solvedX ? 1 : 0}|${st.solvedY ? 1 : 0}`);
+            });
+
             // 🔥 FIX: Move FlowSolver INSIDE the loop
             // This ensures Flow updates its position after its anchors (e.g. value view) are solved
             this.flowSolver.solve(children);
@@ -293,6 +379,18 @@ export class ConstraintSolver {
                 state.w = Math.max(0, isNaN(state.w) ? 0 : state.w);
                 state.h = Math.max(0, isNaN(state.h) ? 0 : state.h);
             });
+
+            // Early-exit once the constraint system stabilizes
+            let changed = false;
+            this.nodeMap.forEach((st, id) => {
+                const next = `${st.x}|${st.y}|${st.w}|${st.h}|${st.solvedX ? 1 : 0}|${st.solvedY ? 1 : 0}`;
+                if (snapshot.get(id) !== next) changed = true;
+            });
+            if (!changed) {
+                this.converged = true;
+                LogManager.v(this.TAG, `Constraint solver converged in ${this.lastPassCount} pass(es).`);
+                break;
+            }
         }
     }
 
@@ -339,73 +437,120 @@ export class ConstraintSolver {
         const ratioStr = this.helper.getAttr(attr, 'layout_constraintDimensionRatio');
         if (!ratioStr) return;
 
-        const parts = ratioStr.split(',');
-        let ratioVal = parts.length > 1 ? parts[1] : parts[0];
-        if (ratioVal.includes(':') === false && parts.length > 1) ratioVal = parts[1];
-
+        const parts = String(ratioStr).split(',');
         let side = null;
-        if (parts.length > 1) side = parts[0];
-
-        const dims = ratioVal.split(':');
-        
-        // ⚠️ Invalid Ratio Warning
-        if (dims.length !== 2) {
-            LogManager.w(this.TAG, `Invalid dimension ratio format: '${ratioStr}'. Expected 'W,h:w' or 'h:w'.`);
-            return;
+        let ratioVal = parts[0].trim();
+        if (parts.length > 1) {
+            side = parts[0].trim().toUpperCase();
+            ratioVal = parts[1].trim();
         }
 
-        const ratio = parseFloat(dims[0]) / parseFloat(dims[1]);
-        if (isNaN(ratio) || ratio <= 0) {
+        let ratio = NaN;
+        if (ratioVal.includes(':')) {
+            const dims = ratioVal.split(':');
+            if (dims.length !== 2) {
+                LogManager.w(this.TAG, `Invalid dimension ratio format: '${ratioStr}'. Expected 'W,w:h' or 'w:h'.`);
+                return;
+            }
+            const num = parseFloat(dims[0]);
+            const den = parseFloat(dims[1]);
+            if (den > 0) ratio = num / den;
+        } else {
+            ratio = parseFloat(ratioVal);
+        }
+
+        if (!Number.isFinite(ratio) || ratio <= 0) {
             LogManager.w(this.TAG, `Ignored invalid ratio value: '${ratioStr}'`);
             return;
         }
-        
+
         const wMode = this.helper.getAttr(attr, 'layout_width');
         const hMode = this.helper.getAttr(attr, 'layout_height');
+        const isW0 = wMode === '0dp' || wMode === 'match_constraint';
+        const isH0 = hMode === '0dp' || hMode === 'match_constraint';
+        const hasWPercent = Boolean(this.helper.getAttr(attr, 'layout_constraintWidth_percent'));
+        const hasHPercent = Boolean(this.helper.getAttr(attr, 'layout_constraintHeight_percent'));
 
-        if (wMode === '0dp' && hMode === '0dp') {
+        const clampW = (val) => {
+            const minW = Math.max(
+                this.helper.parsePx(this.helper.getAttr(attr, 'minWidth')) || 0,
+                this.helper.parsePx(this.helper.getAttr(attr, 'layout_constraintWidth_min')) || 0
+            );
+            const maxA = this.helper.parsePx(this.helper.getAttr(attr, 'maxWidth'));
+            const maxC = this.helper.parsePx(this.helper.getAttr(attr, 'layout_constraintWidth_max'));
+            let out = val;
+            if (out < minW) out = minW;
+            if (maxA > 0 && out > maxA) out = maxA;
+            if (maxC > 0 && out > maxC) out = maxC;
+            return out;
+        };
+        const clampH = (val) => {
+            const minH = Math.max(
+                this.helper.parsePx(this.helper.getAttr(attr, 'minHeight')) || 0,
+                this.helper.parsePx(this.helper.getAttr(attr, 'layout_constraintHeight_min')) || 0
+            );
+            const maxA = this.helper.parsePx(this.helper.getAttr(attr, 'maxHeight'));
+            const maxC = this.helper.parsePx(this.helper.getAttr(attr, 'layout_constraintHeight_max'));
+            let out = val;
+            if (out < minH) out = minH;
+            if (maxA > 0 && out > maxA) out = maxA;
+            if (maxC > 0 && out > maxC) out = maxC;
+            return out;
+        };
+
+        if (isW0 && isH0) {
             if (state.inHorizontalChain && state.w > 0) {
-                state.h = state.w / ratio;
+                state.h = clampH(state.w / ratio);
                 return;
             }
             if (state.inVerticalChain && state.h > 0) {
-                state.w = state.h * ratio;
+                state.w = clampW(state.h * ratio);
+                return;
+            }
+            if (hasWPercent && !hasHPercent && state.w > 0) {
+                state.h = clampH(state.w / ratio);
+                return;
+            }
+            if (hasHPercent && !hasWPercent && state.h > 0) {
+                state.w = clampW(state.h * ratio);
                 return;
             }
             const hasVConstraints = (this.helper.getAttr(attr, 'layout_constraintTop_toTopOf') || this.helper.getAttr(attr, 'layout_constraintTop_toBottomOf')) &&
                                     (this.helper.getAttr(attr, 'layout_constraintBottom_toBottomOf') || this.helper.getAttr(attr, 'layout_constraintBottom_toTopOf'));
 
             if (side === 'H') {
-                state.w = state.boundW;
-                state.h = state.w / ratio;
+                state.w = clampW(state.boundW);
+                state.h = clampH(state.w / ratio);
             } else if (side === 'W') {
-                state.h = state.boundH;
-                state.w = state.h * ratio;
+                state.h = clampH(state.boundH);
+                state.w = clampW(state.h * ratio);
             } else {
-                let availableW = state.boundW || 0;
-                let availableH = state.boundH || 0;
+                const availableW = state.boundW || 0;
+                const availableH = state.boundH || 0;
 
                 if (availableW > 0 && (!hasVConstraints || availableH <= 0)) {
-                    state.w = availableW;
-                    state.h = state.w / ratio;
+                    state.w = clampW(availableW);
+                    state.h = clampH(state.w / ratio);
                 } else if (availableH > 0) {
                     if (availableW / availableH > ratio) {
-                        state.h = availableH;
-                        state.w = state.h * ratio;
+                        state.h = clampH(availableH);
+                        state.w = clampW(state.h * ratio);
                     } else {
-                        state.w = availableW;
-                        state.h = state.w / ratio;
+                        state.w = clampW(availableW);
+                        state.h = clampH(state.w / ratio);
                     }
                     const hBias = parseFloat(this.helper.getAttr(attr, 'layout_constraintHorizontal_bias') || '0.5');
                     const vBias = parseFloat(this.helper.getAttr(attr, 'layout_constraintVertical_bias') || '0.5');
-                    state.x += (availableW - state.w) * (this.isRTL ? (1 - hBias) : hBias);
-                    state.y += (availableH - state.h) * vBias;
+                    if (state._ratioBaseX === undefined) state._ratioBaseX = state.x;
+                    if (state._ratioBaseY === undefined) state._ratioBaseY = state.y;
+                    state.x = state._ratioBaseX + (availableW - state.w) * (this.isRTL ? (1 - hBias) : hBias);
+                    state.y = state._ratioBaseY + (availableH - state.h) * vBias;
                 }
             }
-        } else if (wMode === '0dp' && state.h > 0) {
-            state.w = state.h * ratio;
-        } else if (hMode === '0dp' && state.w > 0) {
-            state.h = state.w / ratio;
+        } else if (isW0 && state.h > 0) {
+            state.w = clampW(state.h * ratio);
+        } else if (isH0 && state.w > 0) {
+            state.h = clampH(state.w / ratio);
         }
     }
 }

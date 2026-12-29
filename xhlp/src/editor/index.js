@@ -44,3 +44,21 @@ export {
     buildCatalogSnippet,
 } from './catalog/widgetCatalog.js';
 export { lintLayoutXml } from './catalog/layoutLint.js';
+export {
+    SYSTEM_DRAWABLE_PRESETS,
+    sanitizeResName,
+    buildShapeDrawableXml,
+    parseShapeDrawableXml,
+    suggestAttributes,
+    suggestAttrValues,
+} from './catalog/drawableBuilder.js';
+export {
+    getAlignBarMode,
+    clearRelativeRules,
+    applyCenter,
+    applyMatchSize,
+    addGuidelineHelper,
+    clearViewConstraints,
+} from './ops/alignOps.js';
+
+

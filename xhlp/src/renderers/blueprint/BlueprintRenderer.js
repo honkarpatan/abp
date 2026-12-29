@@ -152,21 +152,50 @@ export class BlueprintRenderer {
 
         const { scaleX, scaleY } = this.svgManager.getScaleFactors(this.rootElement);
 
+        // Build element lookup map once per frame (avoids N*querySelector thrashing during motion/scroll)
+        const elMap = new Map();
+        if (typeof this.rootElement.querySelectorAll === 'function') {
+            this.rootElement.querySelectorAll('[id]').forEach((el) => {
+                if (el.id && !elMap.has(el.id)) elMap.set(el.id, el);
+            });
+        }
+        const getParentRectFor = (id) => {
+            const el = elMap.get(id);
+            const p = el?.parentElement;
+            if (p && p !== this.rootElement && this.rootElement.contains(p)) {
+                return this.geometry.getRelativeRect(p, this.rootElement, scaleX, scaleY);
+            }
+            const cl = this.rootElement.querySelector?.('.constraint-layout');
+            if (cl && cl !== this.rootElement) {
+                return this.geometry.getRelativeRect(cl, this.rootElement, scaleX, scaleY);
+            }
+            return null;
+        };
+
         // Precompute symmetric lane offsets so single chains sit dead-center & dual pairs sit symmetrically
         this.lineDrawer.prepareLanes(this.constraintData, this.selectedId);
 
         this.constraintData.forEach((constraint) => {
             if (constraint.isGuideline) {
-                this.guidelineDrawer.draw(svg, constraint, this.rootElement);
+                this.guidelineDrawer.draw(svg, constraint, this.rootElement, getParentRectFor(constraint.id));
             } else if (constraint.isBarrier) {
-                this.barrierDrawer.draw(svg, constraint, this.rootElement);
+                this.barrierDrawer.draw(svg, constraint, this.rootElement, getParentRectFor(constraint.id));
             } else {
-                this.lineDrawer.draw(svg, constraint, this.rootElement, this.selectedId, scaleX, scaleY);
+                this.lineDrawer.draw(svg, constraint, this.rootElement, this.selectedId, scaleX, scaleY, elMap);
 
                 if (constraint.id === this.selectedId) {
-                    const element = this.rootElement.querySelector(`[id="${constraint.id}"]`);
+                    const element = elMap.get(constraint.id);
                     if (element) {
-                        const rect = this.geometry.getRelativeRect(element, this.rootElement, scaleX, scaleY);
+                        const rect = element.style?.display === 'none'
+                            ? (() => {
+                                const pr = getParentRectFor(constraint.id) || { left: 0, top: 0 };
+                                const x = pr.left + (Number(constraint.x) || 0);
+                                const y = pr.top + (Number(constraint.y) || 0);
+                                const w = Math.max(0, Number(constraint.w) || 0);
+                                const h = Math.max(0, Number(constraint.h) || 0);
+                                return { left: x, top: y, right: x + w, bottom: y + h, width: w, height: h };
+                            })()
+                            : this.geometry.getRelativeRect(element, this.rootElement, scaleX, scaleY);
                         this.anchorDrawer.draw(svg, rect);
                     }
                 }

@@ -3,7 +3,7 @@ import { LogManager } from '../core/LogManager.js'; // 🔥 Use LogManager
 
 export class LinearSolver {
     constructor(resolver = null) {
-        this.converter = new DensityConverter();
+        this.converter = new DensityConverter(resolver);
         this.resolver = resolver;
         this.TAG = 'LinearSolver';
     }
@@ -135,8 +135,9 @@ export class LinearSolver {
         if (!isVertical && heightAttr === 'wrap_content') style += 'max-height: 100%; ';
 
         // --- 6. Gravity / Align Self ---
+        const isMatchParentCross = (isVertical && widthAttr === 'match_parent') || (!isVertical && heightAttr === 'match_parent');
         const layoutGravity = this._getAttr(childAttributes, 'layout_gravity');
-        if (layoutGravity) {
+        if (layoutGravity && !isMatchParentCross) {
             LogManager.v(this.TAG, `Applying layout_gravity='${layoutGravity}' to @+id/${id}`);
             
             let selfAlign = '';

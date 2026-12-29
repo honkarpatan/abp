@@ -94,19 +94,34 @@ export class ResourceResolver {
             return;
         }
 
+        this._sources = this._sources || new Map();
         const fs = this.context?.fs;
-        const folders = this.context.isDarkMode?.() ? ['values', 'values-night'] : ['values'];
+        const folders = typeof this.context.getValuesFolders === 'function'
+            ? await this.context.getValuesFolders()
+            : (this.context.isDarkMode?.() ? ['values', 'values-night'] : ['values']);
+
         for (const folder of folders) {
             const files = this.context.listValuesFiles
                 ? await this.context.listValuesFiles(folder)
                 : ['strings.xml', 'colors.xml', 'dimens.xml', 'styles.xml', 'themes.xml'];
 
             for (const file of files) {
-                const doc = await this._loadXmlDoc(joinPath(resPath, folder, file));
+                const filePath = joinPath(resPath, folder, file);
+                const doc = await this._loadXmlDoc(filePath);
                 if (!doc) continue;
-                for (const [k, v] of this.stringParser.parse(doc)) this.strings.set(k, v);
-                for (const [k, v] of this.colorParser.parse(doc)) this.colors.set(k, v);
-                for (const [k, v] of this.dimenParser.parse(doc)) this.dimens.set(k, v);
+                const relSource = `${folder}/${file}`;
+                for (const [k, v] of this.stringParser.parse(doc)) {
+                    this.strings.set(k, v);
+                    this._sources.set(`string:${k}`, relSource);
+                }
+                for (const [k, v] of this.colorParser.parse(doc)) {
+                    this.colors.set(k, v);
+                    this._sources.set(`color:${k}`, relSource);
+                }
+                for (const [k, v] of this.dimenParser.parse(doc)) {
+                    this.dimens.set(k, v);
+                    this._sources.set(`dimen:${k}`, relSource);
+                }
                 parseExtraValues(doc, this);
             }
         }
@@ -119,6 +134,7 @@ export class ResourceResolver {
         await this.styleParser.parse(resPath, {
             fs,
             isDark: this.context.isDarkMode?.(),
+            folders,
             listValuesFiles: this.context.listValuesFiles?.bind(this.context)
         });
 
@@ -136,7 +152,74 @@ export class ResourceResolver {
         }
 
         this.themeResolver.setTheme(theme);
-        LogManager.i(this.TAG, `Loaded Strings:${this.strings.size} Colors:${this.colors.size} Dimens:${this.dimens.size}`);
+        LogManager.i(this.TAG, `Loaded Strings:${this.strings.size} Colors:${this.colors.size} Dimens:${this.dimens.size} from [${folders.join(', ')}]`);
+    }
+
+    getConfig() {
+        return typeof this.context?.getConfiguration === 'function'
+            ? this.context.getConfiguration()
+            : null;
+    }
+
+    getDensity() {
+        const cfg = this.getConfig();
+        return cfg?.density ?? 1;
+    }
+
+    getFontScale() {
+        const cfg = this.getConfig();
+        return cfg?.fontScale ?? 1;
+    }
+
+    getResourceSource(type, name) {
+        if (!this._sources || !type || !name) return null;
+        return this._sources.get(`${type}:${name}`) || null;
+    }
+
+    resolveResource(ref) {
+        if (!ref || typeof ref !== 'string') return null;
+        const trimmed = ref.trim();
+        if (trimmed.startsWith('@string/')) {
+            const name = trimmed.slice('@string/'.length);
+            const value = this.resolveString(trimmed);
+            return { ref: trimmed, type: 'string', name, value, found: value !== trimmed, source: this.getResourceSource('string', name) };
+        }
+        if (trimmed.startsWith('@color/') || trimmed.startsWith('@android:color/')) {
+            const isAndroid = trimmed.startsWith('@android:color/');
+            const name = trimmed.slice(isAndroid ? '@android:color/'.length : '@color/'.length);
+            const exists = isAndroid ? Object.prototype.hasOwnProperty.call(this.systemColors, name) : this.colors.has(name);
+            return { ref: trimmed, type: 'color', name, value: this.resolveColor(trimmed), found: exists, source: isAndroid ? 'android:framework' : this.getResourceSource('color', name) };
+        }
+        if (trimmed.startsWith('@dimen/')) {
+            const name = trimmed.slice('@dimen/'.length);
+            const value = this.resolveDimen(trimmed);
+            return { ref: trimmed, type: 'dimen', name, value, found: value !== trimmed, source: this.getResourceSource('dimen', name) };
+        }
+        if (trimmed.startsWith('@integer/')) {
+            const name = trimmed.slice('@integer/'.length);
+            const value = this.resolveInteger(trimmed);
+            return { ref: trimmed, type: 'integer', name, value, found: !Number.isNaN(value), source: null };
+        }
+        if (trimmed.startsWith('@bool/')) {
+            const name = trimmed.slice('@bool/'.length);
+            const found = this.bools.has(name);
+            return { ref: trimmed, type: 'bool', name, value: found ? this.resolveBool(trimmed) : null, found, source: null };
+        }
+        if (trimmed.startsWith('@array/')) {
+            const name = trimmed.slice('@array/'.length);
+            const found = this.arrays.has(name);
+            return { ref: trimmed, type: 'array', name, value: found ? this.resolveStringArray(trimmed) : null, found, source: null };
+        }
+        if (trimmed.startsWith('@style/')) {
+            const name = trimmed.slice('@style/'.length);
+            const def = this.styleParser.getStyle(name);
+            return { ref: trimmed, type: 'style', name, value: def ? this.themeResolver.resolveStyleHierarchy(name) : null, found: Boolean(def), source: null };
+        }
+        if (trimmed.startsWith('?')) {
+            const value = this.resolveAnyAttr(trimmed);
+            return { ref: trimmed, type: 'attr', name: trimmed.replace(/^\?(?:android:)?(?:attr\/)?/, ''), value, found: value !== null && value !== undefined, source: `theme:${this.themeResolver.currentThemeName}` };
+        }
+        return { ref: trimmed, type: 'literal', name: null, value: trimmed, found: true, source: 'inline' };
     }
 
     clearCaches() {
@@ -148,16 +231,24 @@ export class ResourceResolver {
         this.arrays.clear();
         this.plurals.clear();
         this.drawables.clear();
+        if (this._sources) this._sources.clear();
         if (this.styleParser?.styles) this.styleParser.styles.clear();
+        if (typeof this.context?.clearFolderCache === 'function') {
+            this.context.clearFolderCache();
+        }
     }
 
     async _loadXmlDoc(filePath) {
         const fs = this.context?.fs;
         if (!fs) return null;
         try {
-            if (!(await fs.exists(filePath).catch(() => false))) return null;
-            const content = await fs.readFile(filePath, 'utf-8');
+            const exists = await fs.exists(filePath).catch(() => false);
+            if (!exists && fs.name !== 'acode') return null;
+            let content = await fs.readFile(filePath, 'utf-8');
             if (!content) return null;
+            if (typeof TextDecoder === 'function' && (content instanceof Uint8Array || content instanceof ArrayBuffer)) {
+                content = new TextDecoder('utf-8').decode(content instanceof Uint8Array ? content : new Uint8Array(content));
+            }
             return this.domParser.parseFromString(String(content), 'text/xml');
         } catch (e) {
             LogManager.w(this.TAG, `Failed to load ${filePath}: ${e.message}`);

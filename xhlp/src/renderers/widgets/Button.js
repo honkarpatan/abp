@@ -30,12 +30,13 @@ export class Button extends TextView {
             ? resolver.resolveColor(explicitTextColor)
             : (isOutlined || isTextBtn ? (resolver.resolveColor('?attr/colorPrimary') || '#6200EE') : (this._getContrastColor(bgColor) || '#FFFFFF'));
 
-        const cornerRadius = getAttr(attr, 'cornerRadius')
-            ? this.converter.parse(getAttr(attr, 'cornerRadius'), resolver)
+        const explicitCornerRadius = getAttr(attr, 'cornerRadius');
+        const cornerRadius = explicitCornerRadius
+            ? this.converter.parse(explicitCornerRadius, resolver)
             : '4px';
         const strokeWidthRaw = getAttr(attr, 'strokeWidth');
         const strokeColorRaw = getAttr(attr, 'strokeColor');
-        let borderCss = 'border: none;';
+        let borderCss = hasDrawableBg ? '' : 'border: none;';
         if (strokeWidthRaw) {
             const sw = this.converter.parse(strokeWidthRaw, resolver);
             const sc = resolver.resolveColor(strokeColorRaw || '?attr/colorPrimary');
@@ -53,6 +54,7 @@ export class Button extends TextView {
             ? 'box-shadow: 0px 1px 3px rgba(0,0,0,0.22), 0px 1px 2px rgba(0,0,0,0.14);'
             : 'box-shadow: none;';
         const allCaps = getAttr(attr, 'textAllCaps') !== 'false';
+        const radiusCss = (!hasDrawableBg || explicitCornerRadius) ? `border-radius: ${cornerRadius};` : '';
 
         const buttonStyle = `
             display: inline-flex;
@@ -67,7 +69,7 @@ export class Button extends TextView {
             letter-spacing: ${allCaps ? '0.06em' : '0'};
             font-weight: 500;
             white-space: nowrap !important;
-            border-radius: ${hasDrawableBg ? 'inherit' : cornerRadius};
+            ${radiusCss}
             ${hasDrawableBg ? '' : `background-color: ${bgColor};`}
             color: ${textColor};
             ${borderCss}

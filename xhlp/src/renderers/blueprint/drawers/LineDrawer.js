@@ -71,6 +71,7 @@ export class LineDrawer {
 
         constraintData.forEach((c) => {
             if (c.isGuideline || c.isBarrier) return;
+            if ((c.isGone || c.isHelper) && c.id !== selectedId) return;
             addEdge(c.id, c.startToStart, 'h', 'startToStart', 'left', 'left');
             addEdge(c.id, c.startToEnd, 'h', 'startToEnd', 'left', 'right');
             addEdge(c.id, c.endToStart, 'h', 'endToStart', 'right', 'left');
@@ -109,17 +110,49 @@ export class LineDrawer {
         };
     }
 
-    draw(svg, constraint, rootElement, selectedId, scaleX = 1, scaleY = 1) {
-        if (constraint.isGuideline || constraint.isBarrier) return;
+    _resolveTargetRect(attr, targetData, parentRect, root, scaleX, scaleY) {
+        if (targetData && (targetData.isGone || targetData.isHelper)) {
+            const x = parentRect.left + (Number(targetData.x) || 0);
+            const y = parentRect.top + (Number(targetData.y) || 0);
+            const w = Math.max(0, Number(targetData.w) || 0);
+            const h = Math.max(0, Number(targetData.h) || 0);
+            return { left: x, top: y, right: x + w, bottom: y + h, width: w, height: h };
+        }
+        const domRect = this.geometry.getTargetRect(attr, root, scaleX, scaleY);
+        if (domRect) return domRect;
+        if (targetData) {
+            const x = parentRect.left + (Number(targetData.x) || 0);
+            const y = parentRect.top + (Number(targetData.y) || 0);
+            const w = Math.max(0, Number(targetData.w) || 0);
+            const h = Math.max(0, Number(targetData.h) || 0);
+            return { left: x, top: y, right: x + w, bottom: y + h, width: w, height: h };
+        }
+        return null;
+    }
 
-        const element = rootElement.querySelector(`[id="${constraint.id}"]`);
+    draw(svg, constraint, rootElement, selectedId, scaleX = 1, scaleY = 1, elMap = null) {
+        if (constraint.isGuideline || constraint.isBarrier) return;
+        // Skip outgoing constraint arrows from hidden virtual helpers (Flow/Group) and GONE views unless explicitly selected
+        if ((constraint.isGone || constraint.isHelper) && constraint.id !== selectedId) return;
+
+        const element = elMap ? elMap.get(constraint.id) : rootElement.querySelector(`[id="${constraint.id}"]`);
         if (!element) return;
         if (typeof element.closest === 'function' && !element.closest('.constraint-layout') && rootElement.querySelector?.('.constraint-layout')) {
             return;
         }
 
-        const rect = this.geometry.getRelativeRect(element, rootElement, scaleX, scaleY);
         const parentRect = this._getParentRect(element, rootElement, scaleX, scaleY);
+        const isHiddenEl = element.style?.display === 'none' || constraint.isGone || constraint.isHelper;
+        const rect = isHiddenEl
+            ? {
+                left: parentRect.left + (Number(constraint.x) || 0),
+                top: parentRect.top + (Number(constraint.y) || 0),
+                right: parentRect.left + (Number(constraint.x) || 0) + Math.max(0, Number(constraint.w) || 0),
+                bottom: parentRect.top + (Number(constraint.y) || 0) + Math.max(0, Number(constraint.h) || 0),
+                width: Math.max(0, Number(constraint.w) || 0),
+                height: Math.max(0, Number(constraint.h) || 0),
+            }
+            : this.geometry.getRelativeRect(element, rootElement, scaleX, scaleY);
 
         let opacity = 1.0;
         if (selectedId) {
@@ -179,7 +212,7 @@ export class LineDrawer {
                     anchorX = parentRect.left + guideX;
                     targetY = y1;
                 } else {
-                    const targetRect = this.geometry.getTargetRect(attr, root, scaleX, scaleY);
+                    const targetRect = this._resolveTargetRect(attr, targetData, parentRect, root, scaleX, scaleY);
                     if (!targetRect) return;
                     anchorX = (targetEdge === 'right') ? targetRect.right : targetRect.left;
                     targetY = (targetRect.top + targetRect.height / 2) + laneOffset;
@@ -239,7 +272,7 @@ export class LineDrawer {
                     anchorY = parentRect.top + guideY;
                     targetX = x1;
                 } else {
-                    const targetRect = this.geometry.getTargetRect(attr, root, scaleX, scaleY);
+                    const targetRect = this._resolveTargetRect(attr, targetData, parentRect, root, scaleX, scaleY);
                     if (!targetRect) return;
                     anchorY = (targetEdge === 'bottom') ? targetRect.bottom : targetRect.top;
                     targetX = (targetRect.left + targetRect.width / 2) + laneOffset;
@@ -256,9 +289,9 @@ export class LineDrawer {
         if (c.bottomToBottom) processConstraint(c.bottomToBottom, 'bottomToBottom', 'bottom', 'bottom');
 
         if (c.baselineToBaseline) {
-            const targetRect = this.geometry.getTargetRect(c.baselineToBaseline, root, scaleX, scaleY);
             const targetId = this._extractId(c.baselineToBaseline);
             const targetData = this._getConstraintData(targetId);
+            const targetRect = this._resolveTargetRect(c.baselineToBaseline, targetData, parentRect, root, scaleX, scaleY);
             if (targetData && targetRect) {
                 const sourceBaseY = rect.top + (c.baseline || 0);
                 const targetBaseY = targetRect.top + (targetData.baseline || 0);
@@ -281,9 +314,10 @@ export class LineDrawer {
 
     drawCircular(svg, c, rect, parentRect, root, selectedId, opacity, scaleX, scaleY) {
         const targetId = this._extractId(c.circleTo);
+        const targetData = this._getConstraintData(targetId);
         const targetRect = targetId === 'parent'
             ? parentRect
-            : this.geometry.getTargetRect(c.circleTo, root, scaleX, scaleY);
+            : this._resolveTargetRect(c.circleTo, targetData, parentRect, root, scaleX, scaleY);
         if (!targetRect) return;
 
         const sourceCx = rect.left + rect.width / 2;

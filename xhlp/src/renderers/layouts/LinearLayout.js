@@ -114,14 +114,17 @@ export class LinearLayout extends BaseView {
             if (!isGone(child)) {
                 sumChildWeights += weight;
                 totalFixedMain += (isVert ? mt + mb : ml + mr);
-                if (weight === 0 && isFixedMain) totalFixedMain += fixedMainPx;
+                // Android LinearLayout always adds non-zero measured/fixed basis before distributing delta (positive OR negative).
+                if (isFixedMain) totalFixedMain += fixedMainPx;
             }
-            return { ml, mr, mt, mb, weight, isZeroMain, isFixedMain, fixedMainPx, isFixedCross, fixedCrossPx };
+            const baseMainPx = isFixedMain ? fixedMainPx : 0;
+            return { ml, mr, mt, mb, weight, isZeroMain, isFixedMain, fixedMainPx, baseMainPx, isFixedCross, fixedCrossPx };
         });
 
         const totalWeight = weightSumAttr > 0 ? weightSumAttr : sumChildWeights;
         const availableMain = isVert ? childAvailableH : childAvailableW;
-        const remainingMain = Math.max(0, availableMain - totalFixedMain);
+        // Delta CAN be negative (e.g. 360dp of children inside 300dp parent -> -60dp redistributed by weight).
+        const deltaMain = availableMain - totalFixedMain;
         const hasUnweightedDynamicSibling = node.children.some((child, idx) => {
             if (isGone(child)) return false;
             const m = childMetrics[idx];
@@ -129,68 +132,133 @@ export class LinearLayout extends BaseView {
         });
         const canUseExactWeightCalc = totalWeight > 0 && !hasUnweightedDynamicSibling;
 
-        const childrenHtmlArray = await Promise.all(node.children.map(async (child, idx) => {
+        const isHorizWrapH = !isVert && (ownHAttr === 'wrap_content' || !ownHAttr);
+        const computeChildNextBounds = (idx, overrideH = null) => {
             const m = childMetrics[idx];
             let nextW = Math.max(0, childAvailableW - m.ml - m.mr);
-            let nextH = Math.max(0, childAvailableH - m.mt - m.mb);
-
+            let nextH = overrideH !== null ? Math.max(0, overrideH - m.mt - m.mb) : Math.max(0, childAvailableH - m.mt - m.mb);
             if (isVert) {
                 if (m.isFixedCross) nextW = m.fixedCrossPx;
                 if (m.weight > 0 && totalWeight > 0) {
-                    nextH = Math.max(0, Math.floor((m.weight / totalWeight) * remainingMain));
+                    const share = (m.weight / totalWeight) * deltaMain;
+                    nextH = Math.max(0, Math.round(m.baseMainPx + share));
                 } else if (m.isFixedMain) {
                     nextH = m.fixedMainPx;
                 }
             } else {
                 if (m.isFixedCross) nextH = m.fixedCrossPx;
                 if (m.weight > 0 && totalWeight > 0) {
-                    nextW = Math.max(0, Math.floor((m.weight / totalWeight) * remainingMain));
+                    const share = (m.weight / totalWeight) * deltaMain;
+                    nextW = Math.max(0, Math.round(m.baseMainPx + share));
                 } else if (m.isFixedMain) {
                     nextW = m.fixedMainPx;
                 }
             }
+            return { nextW, nextH };
+        };
 
-            let childHtml = await renderChildCallback(child, 'LinearLayout', nextW, nextH);
+        const buildChildHtml = (child, idx, childHtml, resolvedMatchH = null) => {
+            const m = childMetrics[idx];
             let flexStyle = this.solver.getFlexStyle(child.attributes, orientation, gravity, totalWeight);
-            if (canUseExactWeightCalc && !isGone(child) && m.weight > 0 && m.isZeroMain) {
-                // Android weight distributes available space on border-box; CSS flexbox clamps flex-basis:0 to padding sum.
+            if (canUseExactWeightCalc && !isGone(child) && m.weight > 0 && (m.isZeroMain || m.isFixedMain)) {
                 const ratio = m.weight / totalWeight;
-                const expr = totalFixedMain > 0
-                    ? `calc((100% - ${totalFixedMain}px) * ${ratio})`
-                    : `calc(100% * ${ratio})`;
                 const mainProp = isVert ? 'height' : 'width';
                 const minProp = isVert ? 'min-height' : 'min-width';
-                flexStyle = `${flexStyle.replace(/flex:\s*[^;]+;\s*/gi, '')} box-sizing: border-box !important; flex: 0 0 ${expr} !important; ${mainProp}: ${expr} !important; ${minProp}: 0px !important;`;
+                const maxProp = isVert ? 'max-height' : 'max-width';
+                const computedPx = m.baseMainPx + deltaMain * ratio;
+                let expr;
+                if (computedPx <= 0) {
+                    expr = '0px';
+                } else {
+                    const deltaExpr = totalFixedMain > 0 ? `(100% - ${totalFixedMain}px)` : '100%';
+                    expr = m.baseMainPx > 0
+                        ? `calc(${m.baseMainPx}px + ${deltaExpr} * ${ratio})`
+                        : `calc(${deltaExpr} * ${ratio})`;
+                }
+                const stripRe = isVert
+                    ? /(?:flex|height|min-height|max-height)\s*:[^;]+;\s*/gi
+                    : /(?:flex|width|min-width|max-width)\s*:[^;]+;\s*/gi;
+                flexStyle = `${flexStyle.replace(stripRe, '')} box-sizing: border-box !important; flex: 0 0 ${expr} !important; ${mainProp}: ${expr} !important; ${minProp}: 0px !important; ${maxProp}: none !important;`;
             }
-            const safetyStyle = `max-width: 100%;`;
-
+            if (resolvedMatchH !== null) {
+                flexStyle = flexStyle.replace(/height\s*:[^;]+;\s*/gi, '');
+                flexStyle += ` height: ${resolvedMatchH}px !important; min-height: ${resolvedMatchH}px !important; align-self: stretch !important;`;
+            }
+            const safetyStyle = isVert ? '' : 'max-width: 100%;';
             return patchRootElement(childHtml, { prependStyle: `${flexStyle} ${safetyStyle}` });
-        }));
+        };
 
-        // Optional android:divider + android:showDividers support
+        const extractRenderedHeightPx = (html) => {
+            const sm = String(html || '').match(/^\s*<[a-zA-Z][\w-]*[^>]*?\sstyle="([^"]*)"/);
+            if (!sm) return 0;
+            const styleStr = sm[1];
+            const hm = styleStr.match(/(?:^|;|\s)height\s*:\s*([\d.]+)px/i);
+            if (hm) return parseFloat(hm[1]) || 0;
+            const mhm = styleStr.match(/(?:^|;|\s)min-height\s*:\s*([\d.]+)px/i);
+            if (mhm) return parseFloat(mhm[1]) || 0;
+            return 0;
+        };
+
+        const childrenHtmlArray = new Array(node.children.length);
+        const matchParentHIndices = [];
+
+        if (isHorizWrapH) {
+            // Pass 1: measure non-match_parent-height children first with their final horizontal width
+            let maxRowH = 0;
+            await Promise.all(node.children.map(async (child, idx) => {
+                if (isGone(child)) {
+                    childrenHtmlArray[idx] = buildChildHtml(child, idx, await renderChildCallback(child, 'LinearLayout', 0, 0));
+                    return;
+                }
+                const cHAttr = child.attributes?.['android:layout_height'] || child.attributes?.layout_height;
+                if (cHAttr === 'match_parent' || cHAttr === 'fill_parent') {
+                    matchParentHIndices.push(idx);
+                    return;
+                }
+                const { nextW, nextH } = computeChildNextBounds(idx);
+                const rawHtml = await renderChildCallback(child, 'LinearLayout', nextW, nextH);
+                const m = childMetrics[idx];
+                const measuredH = m.isFixedCross ? m.fixedCrossPx : extractRenderedHeightPx(rawHtml);
+                const totalH = measuredH + m.mt + m.mb;
+                if (totalH > maxRowH) maxRowH = totalH;
+                childrenHtmlArray[idx] = buildChildHtml(child, idx, rawHtml);
+            }));
+
+            // Pass 2: re-render match_parent-height children using the resolved sibling row height
+            if (matchParentHIndices.length > 0) {
+                await Promise.all(matchParentHIndices.map(async (idx) => {
+                    const child = node.children[idx];
+                    const m = childMetrics[idx];
+                    const { nextW } = computeChildNextBounds(idx, maxRowH > 0 ? maxRowH : null);
+                    const targetH = maxRowH > 0 ? Math.max(0, Math.round(maxRowH - m.mt - m.mb)) : null;
+                    const rawHtml = await renderChildCallback(child, 'LinearLayout', nextW, targetH !== null ? targetH : childAvailableH);
+                    childrenHtmlArray[idx] = buildChildHtml(child, idx, rawHtml, targetH);
+                }));
+            }
+            if (maxRowH > 0) {
+                layoutStyle += ` min-height: ${Math.ceil(maxRowH + pt + pb)}px;`;
+            }
+        } else {
+            await Promise.all(node.children.map(async (child, idx) => {
+                const { nextW, nextH } = computeChildNextBounds(idx);
+                const childHtml = await renderChildCallback(child, 'LinearLayout', nextW, nextH);
+                childrenHtmlArray[idx] = buildChildHtml(child, idx, childHtml);
+            }));
+        }
+
+        // Optional android:divider + android:showDividers support (beginning | middle | end)
         const showDividers = getAttr(attr, 'showDividers') || '';
+        const divTokens = new Set(showDividers.split('|').map((t) => t.trim()).filter(Boolean));
         let innerHtml = childrenHtmlArray.join('');
-        if (showDividers && showDividers !== 'none' && showDividers.includes('middle') && childrenHtmlArray.length > 1) {
+        if (showDividers && !divTokens.has('none') && childrenHtmlArray.length > 0) {
             const divColor = this.resolver.resolveColor(getAttr(attr, 'divider') || '#E0E0E0') || '#E0E0E0';
             const divStyle = isVert
                 ? `width:100%; height:1px; background:${divColor}; flex-shrink:0;`
                 : `width:1px; align-self:stretch; background:${divColor}; flex-shrink:0;`;
-            innerHtml = childrenHtmlArray.join(`<div class="ll-divider" style="${divStyle}"></div>`);
-        }
-
-        // Preserve unused weight fraction when android:weightSum > sum(layout_weight)
-        if (weightSumAttr > 0 && sumChildWeights > 0 && weightSumAttr > sumChildWeights) {
-            const remWeight = weightSumAttr - sumChildWeights;
-            if (canUseExactWeightCalc) {
-                const ratio = remWeight / totalWeight;
-                const expr = totalFixedMain > 0
-                    ? `calc((100% - ${totalFixedMain}px) * ${ratio})`
-                    : `calc(100% * ${ratio})`;
-                const mainProp = isVert ? 'height' : 'width';
-                innerHtml += `<div class="ll-weight-spacer" aria-hidden="true" style="flex: 0 0 ${expr} !important; ${mainProp}: ${expr} !important; min-width: 0; min-height: 0; pointer-events: none;"></div>`;
-            } else {
-                innerHtml += `<div class="ll-weight-spacer" aria-hidden="true" style="flex: ${remWeight} ${remWeight} 0px !important; min-width: 0; min-height: 0; pointer-events: none;"></div>`;
-            }
+            const divEl = `<div class="ll-divider" style="${divStyle}"></div>`;
+            if (divTokens.has('middle') && childrenHtmlArray.length > 1) innerHtml = childrenHtmlArray.join(divEl);
+            if (divTokens.has('beginning')) innerHtml = divEl + innerHtml;
+            if (divTokens.has('end')) innerHtml = innerHtml + divEl;
         }
 
         const viewId = cleanId(getAttr(attr, 'id'));

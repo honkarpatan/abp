@@ -3,9 +3,10 @@ import { TextMeasurer } from '../text/TextMeasurer.js';
 import { LogManager } from '../core/LogManager.js'; // 🔥 Added Logger
 
 export class RelativeSolver {
-    constructor() {
-        this.converter = new DensityConverter();
-        this.textMeasurer = new TextMeasurer();
+    constructor(resolver = null) {
+        this.resolver = resolver;
+        this.converter = new DensityConverter(resolver);
+        this.textMeasurer = new TextMeasurer(resolver);
         this.nodes = new Map();
         this.parentW = 0;
         this.parentH = 0;
@@ -52,7 +53,17 @@ export class RelativeSolver {
                 x: null, y: null,
                 solvedX: false, solvedY: false,
                 isGone: isGone,
-                anchorRight: false, 
+                anchorLeft: false,
+                anchorRight: false,
+                anchorBottom: false,
+                centerX: false,
+                centerY: false,
+                stretchX: false,
+                stretchY: false,
+                leftOffset: 0,
+                rightOffset: 0,
+                topOffset: 0,
+                bottomOffset: 0,
                 rightMargin: 0,
                 // 🔥 Cycle Detection Flags
                 isStackX: false,
@@ -91,8 +102,12 @@ export class RelativeSolver {
             const wasClamped = widthMode === 'match_parent'; 
 
             if (!node.isGone && (widthMode === 'wrap_content' || wasClamped)) {
+                const margins = this._getMargins(attr);
+                const fullAvail = Math.max(0, this.parentW - this.padding.left - this.padding.right - margins.left - margins.right);
                 const pRight = this.parentW - this.padding.right;
-                const availableSpace = pRight - node.x;
+                const availableSpace = (node.centerX || node.anchorRight || node.stretchX)
+                    ? (node.stretchX ? Math.max(0, this.parentW - node.leftOffset - node.rightOffset) : fullAvail)
+                    : Math.max(0, pRight - node.x);
                 
                 if (node.w > availableSpace || wasClamped) {
                     const clampedWidth = Math.max(0, widthMode === 'wrap_content' ? availableSpace : node.w);
@@ -164,32 +179,73 @@ export class RelativeSolver {
 
             const display = node.isGone ? 'none !important' : 'flex';
             const attr = node.node.attributes;
-            
-            let cssLeft = `${node.x}px`;
-            let cssTop = `${node.y}px`;
-            let cssRight = 'auto'; 
-            let cssWidth = `${node.w}px`;
-            let cssHeight = `${node.h}px`;
-            let cssMaxWidth = 'none';
-
+            const margins = this._getMargins(attr);
             const widthMode = this._getAttr(attr, 'layout_width');
             const heightMode = this._getAttr(attr, 'layout_height');
-            
-            if (widthMode === 'wrap_content') {
-                cssWidth = 'max-content';
-                
-                if (node.anchorRight) {
-                    cssLeft = 'auto';
-                    cssRight = `${this.padding.right + node.rightMargin}px`;
-                    const availableSpace = this.parentW - this.padding.left - this.padding.right - node.rightMargin;
-                    cssMaxWidth = `${Math.max(0, availableSpace)}px`;
-                } else {
-                    const availableSpace = this.parentW - this.padding.right - node.x;
-                    cssMaxWidth = `${Math.max(0, availableSpace)}px`;
+            const isWrapW = widthMode === 'wrap_content';
+            const isWrapH = heightMode === 'wrap_content';
+            const isMatchW = widthMode === 'match_parent' || widthMode === 'fill_parent';
+            const isMatchH = heightMode === 'match_parent' || heightMode === 'fill_parent';
+
+            // Horizontal CSS — real inset/margin-auto centering eliminates JS width estimation drift
+            let cssLeft = `${node.x}px`;
+            let cssRight = 'auto';
+            let cssWidth = isWrapW ? 'max-content' : `${node.w}px`;
+            let cssMaxWidth = 'none';
+
+            if (node.centerX) {
+                const availW = Math.max(0, this.parentW - node.leftOffset - node.rightOffset);
+                cssLeft = `${node.leftOffset}px`;
+                cssRight = `${node.rightOffset}px`;
+                cssWidth = isWrapW ? 'max-content' : (isMatchW ? 'auto' : `${node.w}px`);
+                cssMaxWidth = `${availW}px`;
+            } else if (node.stretchX) {
+                const availW = Math.max(0, this.parentW - node.leftOffset - node.rightOffset);
+                cssLeft = `${node.leftOffset}px`;
+                cssRight = `${node.rightOffset}px`;
+                cssWidth = isWrapW ? 'max-content' : 'auto';
+                cssMaxWidth = `${availW}px`;
+            } else if (node.anchorRight) {
+                cssLeft = 'auto';
+                cssRight = `${node.rightOffset}px`;
+                if (isWrapW) {
+                    const availW = Math.max(0, this.parentW - this.padding.left - margins.left - node.rightOffset);
+                    cssMaxWidth = `${availW}px`;
+                }
+            } else if (isWrapW) {
+                const availW = Math.max(0, this.parentW - this.padding.right - node.x);
+                cssMaxWidth = `${availW}px`;
+            }
+
+            // Vertical CSS — real inset/margin-auto centering & bottom anchoring eliminate vertical drift
+            let cssTop = `${node.y}px`;
+            let cssBottom = 'auto';
+            let cssHeight = isWrapH ? 'max-content' : `${node.h}px`;
+            let cssMaxHeight = 'none';
+
+            if (node.centerY && !isWrapContentHeight) {
+                const availH = Math.max(0, this.parentH - node.topOffset - node.bottomOffset);
+                cssTop = `${node.topOffset}px`;
+                cssBottom = `${node.bottomOffset}px`;
+                cssHeight = isWrapH ? 'max-content' : (isMatchH ? 'auto' : `${node.h}px`);
+                cssMaxHeight = `${availH}px`;
+            } else if (node.stretchY) {
+                cssTop = `${node.topOffset}px`;
+                cssBottom = `${node.bottomOffset}px`;
+                cssHeight = 'auto';
+            } else if (node.anchorBottom && !isWrapContentHeight) {
+                cssTop = 'auto';
+                cssBottom = `${node.bottomOffset}px`;
+                if (isWrapH) {
+                    const availH = Math.max(0, this.parentH - this.padding.top - margins.top - node.bottomOffset);
+                    cssMaxHeight = `${availH}px`;
                 }
             }
 
-            if (heightMode === 'wrap_content') cssHeight = 'max-content';
+            const mLeft = node.centerX ? 'auto' : '0px';
+            const mRight = node.centerX ? 'auto' : '0px';
+            const mTop = (node.centerY && !isWrapContentHeight) ? 'auto' : '0px';
+            const mBottom = (node.centerY && !isWrapContentHeight) ? 'auto' : '0px';
 
             styles.set(node.id, {
                 css: `
@@ -197,15 +253,26 @@ export class RelativeSolver {
                     left: ${cssLeft} !important;
                     right: ${cssRight} !important;
                     top: ${cssTop} !important;
+                    bottom: ${cssBottom} !important;
                     width: ${cssWidth} !important;
-                    max-width: ${cssMaxWidth} !important; 
+                    max-width: ${cssMaxWidth} !important;
                     height: ${cssHeight} !important;
-                    margin: 0 !important;
-                    transform: none !important; 
+                    max-height: ${cssMaxHeight} !important;
+                    margin-top: ${mTop} !important;
+                    margin-right: ${mRight} !important;
+                    margin-bottom: ${mBottom} !important;
+                    margin-left: ${mLeft} !important;
                     display: ${display};
                 `,
+                x: node.x,
+                y: node.y,
                 width: node.w,
-                height: node.h
+                height: node.h,
+                centerX: node.centerX,
+                centerY: node.centerY,
+                anchorRight: node.anchorRight,
+                anchorBottom: node.anchorBottom,
+                margins,
             });
         });
 
@@ -256,48 +323,44 @@ export class RelativeSolver {
 
         // --- MEASURE TEXT & BUTTONS ---
         const simpleLeafType = (node.type || '').split('.').pop();
-        if ((w === 0 || h === 0) && (simpleLeafType.includes('TextView') || simpleLeafType.includes('Button'))) {
+        const isButton = simpleLeafType.includes('Button') && simpleLeafType !== 'ImageButton';
+        if ((w === 0 || h === 0) && (simpleLeafType.includes('TextView') || isButton)) {
             let maxTextWidth = Number.MAX_SAFE_INTEGER;
             if (fixedWidthConstraint) maxTextWidth = fixedWidthConstraint;
             else if (wAttr === 'match_parent') maxTextWidth = w;
             else if (w > 0) maxTextWidth = w;
 
-            let text = this._resolveText(node);
-            text = text.replace(/\\n/g, '\n'); 
-            const lines = text.split('\n');
-            const lineCount = lines.length;
-
-            let measureText = text;
-            if (lineCount > 1) {
-                measureText = lines.reduce((a, b) => a.length > b.length ? a : b);
-            }
-
-            const result = this.textMeasurer.measure(
-                measureText, 
-                attr, 
-                maxTextWidth
+            const hasUserPadding = Boolean(
+                this._getAttr(attr, 'padding') ||
+                this._getAttr(attr, 'paddingHorizontal') ||
+                this._getAttr(attr, 'paddingVertical') ||
+                this._getAttr(attr, 'paddingLeft') || this._getAttr(attr, 'paddingStart') ||
+                this._getAttr(attr, 'paddingRight') || this._getAttr(attr, 'paddingEnd') ||
+                this._getAttr(attr, 'paddingTop') || this._getAttr(attr, 'paddingBottom')
             );
+            const measureAttrs = isButton ? {
+                ...attr,
+                ...(hasUserPadding ? {} : { paddingHorizontal: '16dp', paddingVertical: '8dp' }),
+                textAllCaps: this._getAttr(attr, 'textAllCaps') === 'false' ? 'false' : 'true',
+                letterSpacing: this._getAttr(attr, 'letterSpacing') ?? (this._getAttr(attr, 'textAllCaps') === 'false' ? '0' : '0.06'),
+                fontFamily: this._getAttr(attr, 'fontFamily') || 'sans-serif-medium',
+            } : attr;
+
+            const text = this._resolveText(node).replace(/\\n/g, '\n');
+            const result = this.textMeasurer.measure(text, measureAttrs, maxTextWidth);
+
+            const minWAttr = this._parsePx(this._getAttr(attr, 'minWidth'));
+            const minHAttr = this._parsePx(this._getAttr(attr, 'minHeight'));
 
             if (w === 0) {
-                // 🔥 Updated Text Measurement Calculation
-                w = Math.ceil(result.width) + 1; 
+                const isFixedOrMatch = wAttr && wAttr !== 'wrap_content';
+                const btnMinW = (isButton && !isFixedOrMatch) ? 64 : 0;
+                w = Math.max(btnMinW, minWAttr, text ? Math.ceil(result.width) + 1 : (result.width || 0));
             }
-            
             if (h === 0) {
-                h = result.height;
-                if (lineCount > 1) {
-                    const textSizeVal = this._getAttr(attr, 'textSize') || '14sp';
-                    const textSizePx = this._parsePx(textSizeVal);
-                    const estimatedLineHeight = textSizePx * 1.35;
-                    // Adjusted heuristic for multiline text height
-                    if (h < (estimatedLineHeight * lineCount * 0.9)) {
-                        h = estimatedLineHeight * lineCount;
-                    }
-                }
-            }
-            if (node.type === 'Button') {
-                if (w < 88) w = 88;
-                if (h < 48) h = 48;
+                const btnMinH = isButton ? 36 : 0;
+                const emptyTextH = !text && !isButton ? 0 : result.height;
+                h = Math.max(btnMinH, minHAttr, emptyTextH);
             }
         }
 
@@ -311,7 +374,7 @@ export class RelativeSolver {
                 const availableW = (w > 0) ? w : this.parentW;
                 const innerW = Math.max(0, availableW - pl - pr);
                 
-                const simSolver = new this.constructor();
+                const simSolver = new this.constructor(this.resolver);
                 simSolver.solve(node.children, innerW, Number.MAX_SAFE_INTEGER, {left:0, top:0, right:0, bottom:0});
                 
                 let maxBottom = 0; 
@@ -465,7 +528,7 @@ export class RelativeSolver {
 
     _resolveText(node) {
         const raw = this._getAttr(node.attributes, 'text') || '';
-        return this.textMeasurer ? raw : raw;
+        return (this.resolver && raw) ? this.resolver.resolveString(raw) : raw;
     }
 
     _solveX(node) {
@@ -501,15 +564,64 @@ export class RelativeSolver {
         const alignParentRight = this._getBool(attr, 'layout_alignParentRight') || this._getBool(attr, 'layout_alignParentEnd');
         const alignParentLeft = this._getBool(attr, 'layout_alignParentLeft') || this._getBool(attr, 'layout_alignParentStart');
 
-        if (alignLeft) {
+        node.anchorLeft = false;
+        node.anchorRight = false;
+        node.centerX = false;
+        node.stretchX = false;
+        node.leftOffset = this.padding.left + ml;
+        node.rightOffset = this.padding.right + mr;
+
+        const hasLeftRule = Boolean(alignLeft || toRightOf || alignParentLeft);
+        const hasRightRule = Boolean(alignRight || toLeftOf || alignParentRight);
+
+        if (alignParentLeft && alignParentRight && !alignLeft && !alignRight && !toRightOf && !toLeftOf) {
+            x = this.padding.left + ml;
+            node.stretchX = true;
+            node.w = Math.max(0, availableWidth - ml - mr);
+        }
+        else if (hasLeftRule && hasRightRule) {
+            let leftX = this.padding.left + ml;
+            if (alignLeft) {
+                const anchor = this._getNode(alignLeft);
+                if (anchor) leftX = (anchor.solvedX ? anchor.x : this._solveX(anchor)) + ml;
+            } else if (toRightOf) {
+                const anchor = this._getNode(toRightOf);
+                if (anchor) leftX = (anchor.solvedX ? anchor.x : this._solveX(anchor)) + anchor.w + ml;
+            }
+            let rightEdge = this.parentW - this.padding.right - mr;
+            if (alignRight) {
+                const anchor = this._getNode(alignRight);
+                if (anchor) rightEdge = (anchor.solvedX ? anchor.x : this._solveX(anchor)) + anchor.w - mr;
+            } else if (toLeftOf) {
+                const anchor = this._getNode(toLeftOf);
+                if (anchor) rightEdge = (anchor.solvedX ? anchor.x : this._solveX(anchor)) - mr;
+            }
+            x = leftX;
+            node.leftOffset = leftX;
+            node.rightOffset = Math.max(0, this.parentW - rightEdge);
+            node.stretchX = true;
+            node.w = Math.max(0, rightEdge - leftX);
+        }
+        else if (alignLeft) {
             const anchor = this._getNode(alignLeft);
             if(anchor) x = (anchor.solvedX ? anchor.x : this._solveX(anchor)) + ml;
             else x = this.padding.left + ml;
+            node.anchorLeft = true;
         }
         else if (alignRight) {
             const anchor = this._getNode(alignRight);
-            if(anchor) x = (anchor.solvedX ? anchor.x : this._solveX(anchor)) + anchor.w - node.w - mr;
-            else x = (this.parentW - this.padding.right) - node.w - mr;
+            if(anchor) {
+                const ax = anchor.solvedX ? anchor.x : this._solveX(anchor);
+                x = ax + anchor.w - node.w - mr;
+                node.anchorRight = true;
+                node.rightOffset = Math.max(0, this.parentW - (ax + anchor.w - mr));
+                node.rightMargin = mr;
+            } else {
+                x = (this.parentW - this.padding.right) - node.w - mr;
+                node.anchorRight = true;
+                node.rightOffset = this.padding.right + mr;
+                node.rightMargin = mr;
+            }
         }
         else if (toRightOf) {
             const anchor = this._getNode(toRightOf);
@@ -518,23 +630,39 @@ export class RelativeSolver {
                 x = anchorX + anchor.w + ml;
             }
             else x = this.padding.left + ml;
+            node.anchorLeft = true;
         }
         else if (toLeftOf) {
             const anchor = this._getNode(toLeftOf);
-            if(anchor) x = (anchor.solvedX ? anchor.x : this._solveX(anchor)) - node.w - mr;
-            else x = (this.parentW - this.padding.right) - node.w - mr;
+            if(anchor) {
+                const ax = anchor.solvedX ? anchor.x : this._solveX(anchor);
+                x = ax - node.w - mr;
+                node.anchorRight = true;
+                node.rightOffset = Math.max(0, this.parentW - (ax - mr));
+                node.rightMargin = mr;
+            } else {
+                x = (this.parentW - this.padding.right) - node.w - mr;
+                node.anchorRight = true;
+                node.rightOffset = this.padding.right + mr;
+                node.rightMargin = mr;
+            }
         }
         else if (alignParentRight) {
             x = (this.parentW - this.padding.right) - node.w - mr;
             node.anchorRight = true;
+            node.rightOffset = this.padding.right + mr;
             node.rightMargin = mr;
         }
         else if (alignParentLeft) {
             x = this.padding.left + ml;
+            node.anchorLeft = true;
         }
         else if (centerH || centerInParent) {
-            const centerCalc = this.padding.left + (availableWidth - node.w) / 2;
-            x = centerCalc + ml - mr;
+            node.centerX = true;
+            node.leftOffset = this.padding.left + ml;
+            node.rightOffset = this.padding.right + mr;
+            const innerAvail = availableWidth - ml - mr;
+            x = node.leftOffset + (innerAvail - node.w) / 2;
         }
         else {
             x = this.padding.left + ml;
@@ -578,6 +706,12 @@ export class RelativeSolver {
         const centerV = this._getBool(attr, 'layout_centerVertical');
         const centerInParent = this._getBool(attr, 'layout_centerInParent');
 
+        node.anchorBottom = false;
+        node.centerY = false;
+        node.stretchY = false;
+        node.topOffset = this.padding.top + mt;
+        node.bottomOffset = this.padding.bottom + mb;
+
         let topY = null;
         let bottomY = null;
 
@@ -604,6 +738,9 @@ export class RelativeSolver {
         if (hAttr === 'match_parent' && topY !== null && bottomY !== null) {
             node.y = topY;
             node.h = Math.max(0, bottomY - topY);
+            node.topOffset = topY;
+            node.bottomOffset = Math.max(0, this.parentH - bottomY);
+            node.stretchY = true;
             node.isStackY = false;
             node.solvedY = true;
             return node.y;
@@ -618,6 +755,8 @@ export class RelativeSolver {
         
         if (bottomY !== null) {
             node.y = bottomY - node.h;
+            node.anchorBottom = true;
+            node.bottomOffset = Math.max(0, this.parentH - bottomY);
             node.isStackY = false;
             node.solvedY = true;
             return node.y;
@@ -639,9 +778,11 @@ export class RelativeSolver {
         if (centerV || centerInParent) {
             const pTop = this.padding.top;
             const pBottom = this.parentH - this.padding.bottom;
-            const availableHeight = pBottom - pTop;
-            const centerCalc = pTop + (availableHeight - node.h) / 2;
-            node.y = centerCalc + mt - mb;
+            node.centerY = true;
+            node.topOffset = pTop + mt;
+            node.bottomOffset = this.padding.bottom + mb;
+            const innerAvail = (pBottom - pTop) - mt - mb;
+            node.y = node.topOffset + (innerAvail - node.h) / 2;
             node.isStackY = false;
             node.solvedY = true;
             return node.y;
@@ -698,6 +839,6 @@ export class RelativeSolver {
     _getRef(attr, name) { const val = this._getAttr(attr, name); return val ? val.replace(/@\+?id\//, '') : null; }
     _parsePx(val) {
         if (!val) return 0;
-        return parseFloat(this.converter.parse(val)) || 0;
+        return parseFloat(this.converter.parse(val, this.resolver)) || 0;
     }
 }

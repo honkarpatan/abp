@@ -104,11 +104,7 @@ export class EventManager {
         const win = typeof window !== 'undefined' ? window : null;
 
         if (!targetView || targetView === this.renderer.rootElement) {
-            this.renderer.selectedId = null;
-            if (win) win.__selectedViewId = null;
-            if (typeof this.renderer.onSelectView === 'function') {
-                this.renderer.onSelectView(null, null);
-            }
+            return;
         } else {
             const rawId = targetView.getAttribute('id');
             const cleanId = rawId ? rawId.replace(/@\+?id\//, '') : null;

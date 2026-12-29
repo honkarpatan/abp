@@ -1,9 +1,11 @@
 import { LogManager } from '../core/LogManager.js';
+import { DensityConverter } from '../device/DensityConverter.js';
 import { escapeAttr, getAttr } from '../utils/htmlUtils.js';
 
 export class VectorDrawable {
     constructor(resolver = null) {
         this.resolver = resolver;
+        this.converter = new DensityConverter(resolver);
     }
 
     _resolveColor(val) {
@@ -17,12 +19,27 @@ export class VectorDrawable {
         return val;
     }
 
+    getMetrics(vectorNode) {
+        if (!vectorNode || vectorNode.type !== 'vector') {
+            return { width: null, height: null, viewportWidth: 24, viewportHeight: 24 };
+        }
+        const attr = vectorNode.attributes || {};
+        const rawW = getAttr(attr, 'width');
+        const rawH = getAttr(attr, 'height');
+        const viewportWidth = parseFloat(getAttr(attr, 'viewportWidth') || '24') || 24;
+        const viewportHeight = parseFloat(getAttr(attr, 'viewportHeight') || '24') || 24;
+        const width = rawW ? (parseFloat(this.converter.parse(rawW, this.resolver)) || null) : null;
+        const height = rawH ? (parseFloat(this.converter.parse(rawH, this.resolver)) || null) : null;
+        return { width, height, viewportWidth, viewportHeight };
+    }
+
     createSVG(vectorNode) {
         if (!vectorNode || vectorNode.type !== 'vector') return '';
 
         const attr = vectorNode.attributes || {};
         const viewportW = getAttr(attr, 'viewportWidth') || '24';
         const viewportH = getAttr(attr, 'viewportHeight') || '24';
+        const metrics = this.getMetrics(vectorNode);
         const tint = this._resolveColor(getAttr(attr, 'tint'));
         const alpha = getAttr(attr, 'alpha');
 
@@ -30,8 +47,11 @@ export class VectorDrawable {
         const body = this._processChildren(vectorNode.children, tint, defs, { clipCounter: 0 });
         const defsXml = defs.length > 0 ? `<defs>${defs.join('')}</defs>` : '';
         const opacityAttr = alpha ? ` opacity="${escapeAttr(alpha)}"` : '';
+        const intrinsicAttrs = (metrics.width || metrics.height)
+            ? `${metrics.width ? ` data-intrinsic-width="${metrics.width}"` : ''}${metrics.height ? ` data-intrinsic-height="${metrics.height}"` : ''}`
+            : '';
 
-        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${escapeAttr(viewportW)} ${escapeAttr(viewportH)}" width="100%" height="100%" style="display:block;"${opacityAttr}>${defsXml}${body}</svg>`;
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${escapeAttr(viewportW)} ${escapeAttr(viewportH)}" width="100%" height="100%"${intrinsicAttrs} style="display:block;"${opacityAttr}>${defsXml}${body}</svg>`;
     }
 
     _processChildren(children, globalTint, defs, state) {

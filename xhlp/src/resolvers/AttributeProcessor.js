@@ -61,7 +61,8 @@ export class AttributeProcessor {
         let transform = '';
         const rot = get('rotation'), rotX = get('rotationX'), rotY = get('rotationY');
         const sx = get('scaleX'), sy = get('scaleY');
-        const tx = get('translationX'), ty = get('translationY');
+        const tx = get('translationX'), ty = get('translationY'), tz = get('translationZ');
+        if (rotX || rotY || tz) transform += `perspective(800px) `;
         if (rot) transform += `rotate(${parseFloat(rot)}deg) `;
         if (rotX) transform += `rotateX(${parseFloat(rotX)}deg) `;
         if (rotY) transform += `rotateY(${parseFloat(rotY)}deg) `;
@@ -69,7 +70,18 @@ export class AttributeProcessor {
         if (sy) transform += `scaleY(${parseFloat(sy)}) `;
         if (tx) transform += `translateX(${this.converter.parse(tx, this.resolver)}) `;
         if (ty) transform += `translateY(${this.converter.parse(ty, this.resolver)}) `;
+        if (tz) transform += `translateZ(${this.converter.parse(tz, this.resolver)}) `;
         if (transform.trim()) processed.transform = transform.trim();
+
+        const px = get('transformPivotX') ?? get('pivotX');
+        const py = get('transformPivotY') ?? get('pivotY');
+        if (px !== undefined || py !== undefined) {
+            const ox = px !== undefined ? this.converter.parse(px, this.resolver) : '50%';
+            const oy = py !== undefined ? this.converter.parse(py, this.resolver) : '50%';
+            processed.transformOrigin = `${ox} ${oy}`;
+        }
+
+        if (get('clipToOutline') === 'true') processed.clipToOutline = true;
 
         return processed;
     }

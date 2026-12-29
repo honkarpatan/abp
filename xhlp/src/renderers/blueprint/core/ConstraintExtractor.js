@@ -13,18 +13,20 @@ export class ConstraintExtractor {
         const constraintData = new Map();
         
         if (!nodeMap || nodeMap.size === 0) {
-            LogManager.w('ConstraintExtractor', 'NodeMap is empty. Nothing to extract.');
             return constraintData;
         }
-
-        LogManager.d('ConstraintExtractor', `Starting extraction for ${nodeMap.size} views...`);
         
         nodeMap.forEach((state, id) => {
-            const attrs = state.node.attributes;
+            const attrs = state.node.attributes || {};
             
             const type = state.node.type || '';
-            const isGuideline = state.isGuideline || type.endsWith('Guideline');
-            const isBarrier = type.includes('Barrier');
+            const shortType = type.split('.').pop();
+            const isGuideline = Boolean(state.isGuideline || shortType === 'Guideline');
+            const isBarrier = shortType === 'Barrier' || type.includes('Barrier');
+            const isFlow = shortType === 'Flow';
+            const isGroup = shortType === 'Group';
+            const isVirtualHelper = isGuideline || isBarrier || isFlow || isGroup || shortType === 'Placeholder' || shortType === 'Layer';
+            const isGone = Boolean(state.isGone || this._getAttr(attrs, 'visibility') === 'gone');
             const barrierDir = this._getAttr(attrs, 'barrierDirection');
 
             // Clean ID ensures bubbles show up even with @+id/
@@ -37,8 +39,12 @@ export class ConstraintExtractor {
                 w: state.w, 
                 h: state.h,
                 
-                isGuideline: isGuideline,
-                isBarrier: isBarrier,
+                isGuideline,
+                isBarrier,
+                isFlow,
+                isGroup,
+                isHelper: isVirtualHelper,
+                isGone,
                 
                 guideX: state.guideX,
                 guideY: state.guideY,
@@ -51,14 +57,14 @@ export class ConstraintExtractor {
                 circleRadius: this._getAttr(attrs, 'layout_constraintCircleRadius'),
                 circleAngle: this._getAttr(attrs, 'layout_constraintCircleAngle'),
 
-                // 🔥 FIX: Added Left fallbacks for Start
+                // Start / Left fallbacks
                 startToStart: this._extractId(this._getAttr(attrs, 'layout_constraintStart_toStartOf') || 
                                             this._getAttr(attrs, 'layout_constraintLeft_toLeftOf')),
                                             
                 startToEnd: this._extractId(this._getAttr(attrs, 'layout_constraintStart_toEndOf') || 
                                           this._getAttr(attrs, 'layout_constraintLeft_toRightOf')),
 
-                // End fallbacks were already there, but good to double check
+                // End / Right fallbacks
                 endToStart: this._extractId(this._getAttr(attrs, 'layout_constraintEnd_toStartOf') || 
                                           this._getAttr(attrs, 'layout_constraintRight_toLeftOf')),
                                           
@@ -93,7 +99,6 @@ export class ConstraintExtractor {
             constraintData.set(cleanId, constraints);
         });
         
-        LogManager.i('ConstraintExtractor', `Extraction complete. Processed ${constraintData.size} constraints.`);
         return constraintData;
     }
 

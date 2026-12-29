@@ -1,5 +1,10 @@
 import { LogManager } from './LogManager.js';
 import { joinPath, normalizeFSAdapter, normalizePath } from '../adapters/vfs.js';
+import {
+    normalizeConfiguration,
+    rankResourceFolders,
+    getFallbackCandidates
+} from '../resolvers/ResourceQualifierResolver.js';
 
 /**
  * Storage-agnostic Android project resource context.
@@ -16,12 +21,33 @@ export class ProjectContext {
         this.projectRoot = opts.projectRoot ? this.fs.normalizePath(opts.projectRoot) : null;
         this.resPath = opts.resPath ? this.fs.normalizePath(opts.resPath) : null;
         this.packageName = opts.packageName || '';
-        this.isDark = Boolean(opts.darkMode ?? opts.isDark ?? false);
-        this.locale = opts.locale || null;
+        this._resFoldersCache = null;
+
+        this.config = normalizeConfiguration({
+            width: opts.width,
+            height: opts.height,
+            density: opts.density,
+            densityDpi: opts.densityDpi,
+            fontScale: opts.fontScale,
+            nonlinearFontScale: opts.nonlinearFontScale,
+            orientation: opts.orientation,
+            darkMode: opts.darkMode ?? opts.isDark ?? false,
+            locale: opts.locale || null,
+            layoutDirection: opts.layoutDirection,
+            apiLevel: opts.apiLevel,
+            smallestWidthDp: opts.smallestWidthDp,
+            screenWidthDp: opts.screenWidthDp,
+            screenHeightDp: opts.screenHeightDp,
+            screenSize: opts.screenSize
+        });
+
+        this.isDark = this.config.darkMode;
+        this.locale = this.config.locale;
     }
 
     setFS(fsAdapter) {
         this.fs = normalizeFSAdapter(fsAdapter);
+        this._resFoldersCache = null;
         return this;
     }
 
@@ -31,17 +57,57 @@ export class ProjectContext {
 
     setProjectRoot(root) {
         this.projectRoot = root ? this.fs.normalizePath(root) : null;
+        this._resFoldersCache = null;
         return this;
     }
 
     setResourcePath(resPath) {
         this.resPath = resPath ? this.fs.normalizePath(resPath) : null;
+        this._resFoldersCache = null;
         return this;
     }
 
-    setLocale(locale) {
-        this.locale = locale || null;
+    setConfiguration(partial = {}) {
+        const merged = {
+            ...this.config,
+            ...partial
+        };
+        if (partial.darkMode === undefined && partial.isDark !== undefined) {
+            merged.darkMode = Boolean(partial.isDark);
+        }
+        // Recompute density/densityDpi cleanly when only one is supplied
+        if (partial.densityDpi !== undefined && partial.density === undefined) {
+            delete merged.density;
+        } else if (partial.density !== undefined && partial.densityDpi === undefined) {
+            delete merged.densityDpi;
+        }
+        // Recompute orientation/size buckets when dimensions change unless explicitly specified
+        if ((partial.width !== undefined || partial.height !== undefined) && partial.orientation === undefined) {
+            delete merged.orientation;
+        }
+        if ((partial.width !== undefined || partial.height !== undefined || partial.density !== undefined || partial.densityDpi !== undefined)
+            && partial.screenWidthDp === undefined && partial.screenHeightDp === undefined && partial.smallestWidthDp === undefined) {
+            delete merged.screenWidthDp;
+            delete merged.screenHeightDp;
+            delete merged.smallestWidthDp;
+            delete merged.screenSize;
+        }
+        this.config = normalizeConfiguration(merged);
+        this.isDark = this.config.darkMode;
+        this.locale = this.config.locale;
         return this;
+    }
+
+    getConfiguration() {
+        return { ...this.config, parsedLocale: { ...this.config.parsedLocale } };
+    }
+
+    setLocale(locale) {
+        return this.setConfiguration({ locale: locale || null });
+    }
+
+    clearFolderCache() {
+        this._resFoldersCache = null;
     }
 
     async initialize(activeFileOrRoot) {
@@ -62,6 +128,7 @@ export class ProjectContext {
         const detectedRoot = this._findProjectRoot(normalized) || this.projectRoot || (normalized && !normalized.endsWith('.xml') ? normalized : null);
         this.projectRoot = detectedRoot;
 
+        this.resPath = null;
         if (this.projectRoot) {
             LogManager.i('ProjectContext', `Project Root identified: ${this.projectRoot}`);
 
@@ -78,6 +145,33 @@ export class ProjectContext {
                     LogManager.i('ResourceManager', `Resource directory found: ${this.resPath}`);
                     found = true;
                     break;
+                }
+            }
+
+            // Some Acode builds return false for exists() on SAF directories — probe known values XML files directly
+            if (!found) {
+                const probeFiles = ['values/strings.xml', 'values/colors.xml', 'values/themes.xml', 'values/styles.xml'];
+                for (const candidate of candidates) {
+                    for (const rel of probeFiles) {
+                        const probePath = joinPath(candidate, rel);
+                        const data = await this.fs.readFile(probePath, 'utf-8').catch(() => null);
+                        if (data && String(data).trim().length > 0) {
+                            this.resPath = candidate;
+                            LogManager.i('ResourceManager', `Resource directory found via probe: ${this.resPath}`);
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (found) break;
+                }
+            }
+
+            // If active file is literally inside .../res/layout/... on Acode, infer resPath even when values/ wasn't readable yet
+            if (!found && this.fs.name === 'acode' && /\/res\/layout[^/]*\//i.test(normalized)) {
+                const match = normalized.match(/^(.*\/res)\/layout[^/]*\//i);
+                if (match) {
+                    this.resPath = match[1];
+                    found = true;
                 }
             }
 
@@ -114,6 +208,41 @@ export class ProjectContext {
         return this.resPath;
     }
 
+    async listResourceFolders() {
+        if (!this.resPath) return [];
+        if (this._resFoldersCache) return this._resFoldersCache;
+        try {
+            const entries = await this.fs.listDir(this.resPath);
+            if (Array.isArray(entries) && entries.length > 0) {
+                const names = entries
+                    .map((e) => (typeof e === 'string' ? e : e?.name || ''))
+                    .filter(Boolean);
+                if (names.length > 0) {
+                    this._resFoldersCache = names;
+                    return names;
+                }
+            }
+        } catch (e) {
+            LogManager.v('ResourceManager', `listResourceFolders failed for ${this.resPath}: ${e.message}`);
+        }
+        return [];
+    }
+
+    async getRankedFolders(baseType, order = 'asc') {
+        const discovered = await this.listResourceFolders();
+        const cfg = this.getConfiguration();
+        const pool = discovered.length > 0
+            ? discovered
+            : getFallbackCandidates(baseType, cfg);
+        const ranked = rankResourceFolders(pool, baseType, cfg, { order });
+        if (ranked.length === 0) return [baseType];
+        return ranked;
+    }
+
+    async getValuesFolders() {
+        return await this.getRankedFolders('values', 'asc');
+    }
+
     async getDrawable(name, isMipmap = false) {
         if (!this.resPath || !name) {
             LogManager.w('ResourceManager', 'getDrawable called but resPath or name is empty.');
@@ -121,30 +250,8 @@ export class ProjectContext {
         }
 
         const extensions = ['xml', 'png', 'jpg', 'jpeg', 'webp'];
-        const drawableDirs = [
-            ...(this.isDark ? ['drawable-night', 'drawable-night-anydpi'] : []),
-            'drawable',
-            'drawable-anydpi-v24',
-            'drawable-anydpi',
-            'drawable-nodpi',
-            'drawable-xxxhdpi',
-            'drawable-xxhdpi',
-            'drawable-xhdpi',
-            'drawable-hdpi',
-            'drawable-mdpi',
-            'drawable-v24'
-        ];
-        const mipmapDirs = [
-            ...(this.isDark ? ['mipmap-night-anydpi-v26'] : []),
-            'mipmap-anydpi-v26',
-            'mipmap-anydpi',
-            'mipmap',
-            'mipmap-xxxhdpi',
-            'mipmap-xxhdpi',
-            'mipmap-xhdpi',
-            'mipmap-hdpi',
-            'mipmap-mdpi'
-        ];
+        const drawableDirs = await this.getRankedFolders('drawable', 'desc');
+        const mipmapDirs = await this.getRankedFolders('mipmap', 'desc');
         const dirs = isMipmap ? [...mipmapDirs, ...drawableDirs] : [...drawableDirs, ...mipmapDirs];
 
         for (const dir of dirs) {
@@ -196,30 +303,28 @@ export class ProjectContext {
 
     async listValuesFiles(folder = 'values') {
         if (!this.resPath) return [];
+        const fallbackFiles = ['strings.xml', 'colors.xml', 'dimens.xml', 'styles.xml', 'themes.xml', 'integers.xml', 'bools.xml', 'arrays.xml', 'attrs.xml'];
         const dirPath = joinPath(this.resPath, folder);
         try {
-            if (!(await this.fs.exists(dirPath).catch(() => false))) return [];
+            const exists = await this.fs.exists(dirPath).catch(() => false);
+            if (!exists && this.fs.name !== 'acode') return [];
             const entries = await this.fs.listDir(dirPath);
             if (Array.isArray(entries) && entries.length > 0) {
-                return entries
+                const xmlFiles = entries
                     .map((e) => (typeof e === 'string' ? e : e?.name || ''))
                     .filter((n) => n.toLowerCase().endsWith('.xml'));
+                if (xmlFiles.length > 0) return xmlFiles;
             }
         } catch (e) {
             LogManager.w('ResourceManager', `listValuesFiles failed for ${folder}: ${e.message}`);
         }
-        return ['strings.xml', 'colors.xml', 'dimens.xml', 'styles.xml', 'themes.xml', 'integers.xml', 'bools.xml', 'arrays.xml', 'attrs.xml'];
+        return fallbackFiles;
     }
 
     async getLayout(name) {
         if (!this.resPath || !name) return null;
         const clean = name.replace(/^@layout\//, '');
-        const folders = [
-            ...(this.isDark ? ['layout-night'] : []),
-            'layout',
-            'layout-v21',
-            'layout-port'
-        ];
+        const folders = await this.getRankedFolders('layout', 'desc');
         for (const folder of folders) {
             const filePath = joinPath(this.resPath, folder, `${clean}.xml`);
             try {
@@ -283,6 +388,8 @@ export class ProjectContext {
         return null;
     }
 
-    setDarkMode(enabled) { this.isDark = Boolean(enabled); }
-    isDarkMode() { return this.isDark; }
+    setDarkMode(enabled) {
+        return this.setConfiguration({ darkMode: Boolean(enabled) });
+    }
+    isDarkMode() { return Boolean(this.config.darkMode); }
 }

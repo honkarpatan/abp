@@ -45,6 +45,16 @@ export { MenuInflater } from './parsers/MenuInflater.js';
 export { MotionSceneParser } from './parsers/MotionSceneParser.js';
 
 export { ResourceResolver } from './resolvers/ResourceResolver.js';
+export {
+    ResourceQualifierResolver,
+    parseResourceFolder,
+    parseLocale,
+    normalizeConfiguration,
+    matchesQualifier,
+    rankResourceFolders,
+    compareFolderSpecificity,
+    getFallbackCandidates
+} from './resolvers/ResourceQualifierResolver.js';
 export { ThemeResolver } from './resolvers/ThemeResolver.js';
 export { AttributeProcessor } from './resolvers/AttributeProcessor.js';
 
@@ -56,6 +66,19 @@ export { StateListDrawable } from './drawables/StateListDrawable.js';
 export { DensityConverter } from './device/DensityConverter.js';
 export { DeviceConfig } from './device/DeviceConfig.js';
 export { TextMeasurer } from './text/TextMeasurer.js';
+export {
+    MeasureSpec,
+    MeasureSpecMode,
+    makeMeasureSpec,
+    getMode,
+    getSize,
+    getChildMeasureSpec,
+    resolveSizeAndState,
+    createMeasuredSize,
+    MATCH_PARENT,
+    WRAP_CONTENT,
+    MEASURED_STATE_TOO_SMALL
+} from './solvers/MeasureSpec.js';
 export { ConstraintSolver } from './solvers/ConstraintSolver.js';
 export { LinearSolver } from './solvers/LinearSolver.js';
 export { RelativeSolver } from './solvers/RelativeSolver.js';
